@@ -13,12 +13,11 @@ import android.view.View;
 
 /**
  * 1:1 vector illustration of the real TCL Q10L brushed-metal backlit remote
- * with vertically aligned 6-tooth gear, interactive bottom Voice/Mic button,
- * and unified font sizing for bilibili / 奇异果TV.
+ * with vertically aligned 6-tooth gear and unified font sizing for bilibili / 奇异果TV.
  */
 public class RemoteCanvasView extends View {
 
-    private int activeSlot = 0; // 0..5 matching KeyStore.SLOTS
+    private int activeSlot = 0; // 0..4 matching KeyStore.SLOTS
     private String activeLabel = "";
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -33,7 +32,6 @@ public class RemoteCanvasView extends View {
         0xFF4C9BFF, // 2: 蓝键
         0xFFFB7299, // 3: bilibili
         0xFF2ED573, // 4: 奇异果TV
-        0xFF38BDF8, // 5: 语音键（话筒）
     };
 
     public RemoteCanvasView(Context context) {
@@ -229,31 +227,11 @@ public class RemoteCanvasView extends View {
             activeBtnY = r7Y;
         }
 
-        // 9. ROW 8: Centered Voice/Mic button (now interactive slot #5!)
+        // 9. ROW 8: Centered Voice/Mic hardware button (fixed at system level on Q10L)
         float r8Y = top + bodyH * 0.692f;
         float micR = btnR * 0.92f;
-        boolean selMic = (activeSlot == 5);
-        if (selMic) {
-            paint.setColor(withAlpha(SLOT_COLORS[5], 95));
-            c.drawCircle(cx, r8Y, micR + 7f, paint);
-
-            paint.setColor(SLOT_COLORS[5]);
-            c.drawCircle(cx, r8Y, micR, paint);
-
-            strokePaint.setStrokeWidth(2.6f);
-            strokePaint.setColor(0xFFFFFFFF);
-            c.drawCircle(cx, r8Y, micR + 1f, strokePaint);
-
-            iconPaint.setColor(0xFF0A0D12);
-            drawMicIcon(c, cx, r8Y, micR * 0.48f);
-            iconPaint.setColor(0xFFF5F7FA);
-
-            activeBtnX = cx + micR;
-            activeBtnY = r8Y;
-        } else {
-            drawDarkCircleBase(c, cx, r8Y, micR);
-            drawMicIcon(c, cx, r8Y, micR * 0.48f);
-        }
+        drawDarkCircleBase(c, cx, r8Y, micR);
+        drawMicIcon(c, cx, r8Y, micR * 0.48f);
 
         // 10. TCL wordmark near bottom
         textPaint.setColor(0xBBE2DDD9);

@@ -37,17 +37,15 @@ public final class KeyStore {
         public final String badge;
         public final int accentColor;
         public final boolean inCustomKeyList;
-        public final boolean allowClearToDefault;
 
         public KeySlot(String settingKey, int keycode, String title, String badge, int accentColor,
-                       boolean inCustomKeyList, boolean allowClearToDefault) {
+                       boolean inCustomKeyList) {
             this.settingKey = settingKey;
             this.keycode = keycode;
             this.title = title;
             this.badge = badge;
             this.accentColor = accentColor;
             this.inCustomKeyList = inCustomKeyList;
-            this.allowClearToDefault = allowClearToDefault;
         }
     }
 
@@ -84,12 +82,11 @@ public final class KeyStore {
     }
 
     public static final KeySlot[] SLOTS = new KeySlot[] {
-        new KeySlot("custom_key1", 4149, "红键", "红键", 0xFFFF4D42, false, false),
-        new KeySlot("custom_key2", 4150, "绿键", "绿键", 0xFF39D353, false, false),
-        new KeySlot("custom_key3", 4151, "蓝键", "蓝键", 0xFF4C9BFF, false, false),
-        new KeySlot("CustomKey_4171", 4171, "bilibili 键", "bilibili", 0xFFFB7299, true, false),
-        new KeySlot("CustomKey_4176", 4176, "奇异果TV 键", "奇异果TV", 0xFF2ED573, true, false),
-        new KeySlot("CustomKey_231", 231, "语音键（话筒）", "语音键", 0xFF38BDF8, true, true),
+        new KeySlot("custom_key1", 4149, "红键", "红键", 0xFFFF4D42, false),
+        new KeySlot("custom_key2", 4150, "绿键", "绿键", 0xFF39D353, false),
+        new KeySlot("custom_key3", 4151, "蓝键", "蓝键", 0xFF4C9BFF, false),
+        new KeySlot("CustomKey_4171", 4171, "bilibili 键", "bilibili", 0xFFFB7299, true),
+        new KeySlot("CustomKey_4176", 4176, "奇异果TV 键", "奇异果TV", 0xFF2ED573, true),
     };
 
     private static final String BACKUP_PREFS = "tcl_key_backup_v1";
@@ -99,19 +96,76 @@ public final class KeyStore {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** Cleans up any leftover test voice keys or accessibility entry from older builds. */
+    public static void cleanupLegacyVoiceState(Context ctx) {
+        if (!hasWriteSecureSettings(ctx)) return;
+        try {
+            ContentResolver cr = ctx.getContentResolver();
+            if (Settings.Global.getString(cr, "CustomKey_231") != null) {
+                Settings.Global.putString(cr, "CustomKey_231", null);
+            }
+            if (Settings.Global.getString(cr, "CustomKey_0") != null) {
+                Settings.Global.putString(cr, "CustomKey_0", null);
+            }
+            if (Settings.Global.getString(cr, "tclkey_voice_slot") != null) {
+                Settings.Global.putString(cr, "tclkey_voice_slot", null);
+            }
+            removeFromCustomKeyList(cr, "0");
+            removeFromCustomKeyList(cr, "231");
+
+            String a11y = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (a11y != null && a11y.contains("com.tclkey.mapper")) {
+                List<String> kept = new ArrayList<>();
+                for (String part : a11y.split(":")) {
+                    String p = part.trim();
+                    if (!p.isEmpty() && !p.startsWith("com.tclkey.mapper/")) {
+                        kept.add(p);
+                    }
+                }
+                String joined = android.text.TextUtils.join(":", kept);
+                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, joined.isEmpty() ? null : joined);
+                if (kept.isEmpty()) {
+                    Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 0);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     public static void ensureInitialBackup(Context ctx) {
         SharedPreferences sp = ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE);
         if (sp.getBoolean("has_backup", false)) return;
+        saveCurrentAsBackup(ctx);
+    }
+
+    public static boolean hasBackup(Context ctx) {
+        return ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE).getBoolean("has_backup", false);
+    }
+
+    public static long getBackupTimestamp(Context ctx) {
+        return ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE).getLong("backup_time", 0L);
+    }
+
+    public static boolean saveCurrentAsBackup(Context ctx) {
         ContentResolver cr = ctx.getContentResolver();
+        SharedPreferences sp = ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE);
         SharedPreferences.Editor ed = sp.edit();
         for (KeySlot slot : SLOTS) {
             String v = Settings.Global.getString(cr, slot.settingKey);
-            if (v != null) ed.putString(slot.settingKey, v);
+            if (v != null) {
+                ed.putString(slot.settingKey, v);
+            } else {
+                ed.remove(slot.settingKey);
+            }
         }
-        String list = Settings.Global.getString(cr, "CustomKeyList");
-        if (list != null) ed.putString("CustomKeyList", list);
+        String list = sanitizeCustomKeyList(Settings.Global.getString(cr, "CustomKeyList"));
+        if (list != null) {
+            ed.putString("CustomKeyList", list);
+        }
         ed.putBoolean("has_backup", true);
+        ed.putLong("backup_time", System.currentTimeMillis());
         ed.apply();
+        return true;
     }
 
     public static boolean restoreBackup(Context ctx) {
@@ -123,23 +177,52 @@ public final class KeyStore {
             String v = sp.getString(slot.settingKey, null);
             if (v != null) {
                 Settings.Global.putString(cr, slot.settingKey, v);
-            } else if (slot.allowClearToDefault) {
-                Settings.Global.putString(cr, slot.settingKey, null);
             }
         }
-        String list = sp.getString("CustomKeyList", null);
+        String list = sanitizeCustomKeyList(sp.getString("CustomKeyList", null));
         if (list != null) {
             Settings.Global.putString(cr, "CustomKeyList", list);
         }
         return true;
     }
 
+    private static String sanitizeCustomKeyList(String raw) {
+        if (raw == null || !raw.trim().startsWith("[")) return raw;
+        try {
+            JSONArray oldArr = new JSONArray(raw);
+            JSONArray newArr = new JSONArray();
+            for (int i = 0; i < oldArr.length(); i++) {
+                String v = oldArr.optString(i);
+                if (!"0".equals(v) && !"231".equals(v)) {
+                    newArr.put(v);
+                }
+            }
+            return newArr.toString();
+        } catch (Exception e) {
+            return raw;
+        }
+    }
+
+    public static boolean isWirelessAdbEnabled(Context ctx) {
+        return Settings.Global.getInt(ctx.getContentResolver(), "adb_wifi_enabled", 0) == 1;
+    }
+
+    public static boolean setWirelessAdbEnabled(Context ctx, boolean enabled) {
+        if (!hasWriteSecureSettings(ctx)) return false;
+        try {
+            ContentResolver cr = ctx.getContentResolver();
+            if (enabled) {
+                Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1);
+            }
+            return Settings.Global.putInt(cr, "adb_wifi_enabled", enabled ? 1 : 0);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static BoundInfo readBound(Context ctx, KeySlot slot) {
         String raw = Settings.Global.getString(ctx.getContentResolver(), slot.settingKey);
         if (raw == null || raw.trim().isEmpty()) {
-            if (slot.allowClearToDefault) {
-                return new BoundInfo("默认（小T语音）", "", "", "保持系统默认语音助手");
-            }
             return new BoundInfo("未设置", "", "", "点击选择绑定应用或功能");
         }
         try {
@@ -185,6 +268,7 @@ public final class KeyStore {
         if (uri.contains("AllRecordActivity")) return "TCL 观看历史与收藏";
         if (uri.contains("TaskManagerActivity")) return "TCL 近期后台任务";
         if (uri.contains("com.tcl.ui_mediaCenter")) return "TCL 本地媒体中心";
+        if (uri.contains("Catagory=picture")) return "TCL 图像设置浮窗";
         if (uri.contains("WIFI_SETTINGS")) return "TCL 网络与 Wi-Fi 设置";
         if (uri.contains("SOUND_SETTINGS")) return "TCL 声音设置";
         if (uri.contains("android.settings.SETTINGS")) return "TCL 系统设置";
@@ -216,20 +300,6 @@ public final class KeyStore {
                 ensureInCustomKeyList(cr, String.valueOf(slot.keycode));
             }
             return ok;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    public static boolean clearBoundToDefault(Context ctx, KeySlot slot) {
-        if (!hasWriteSecureSettings(ctx)) return false;
-        try {
-            ContentResolver cr = ctx.getContentResolver();
-            Settings.Global.putString(cr, slot.settingKey, null);
-            if (slot.inCustomKeyList) {
-                removeFromCustomKeyList(cr, String.valueOf(slot.keycode));
-            }
-            return true;
         } catch (Exception e) {
             return false;
         }
@@ -267,11 +337,10 @@ public final class KeyStore {
         }
     }
 
-    /** Returns a clean custom icon for built-in presets/empty voice, or real app icon for installed apps. */
+    /** Returns a clean custom icon for built-in presets, or real app icon for installed apps. */
     public static Drawable resolveBoundIcon(PackageManager pm, BoundInfo info) {
         if (info == null) return null;
         String uri = info.intentUri != null ? info.intentUri : "";
-        if (uri.isEmpty() && info.label.contains("语音")) return new PresetBadgeDrawable("MIC");
         if (uri.contains("AppsActivity")) return new PresetBadgeDrawable("APPS");
         if (uri.contains("CustomTVSourceWidgetActivity")) return new PresetBadgeDrawable("SRC");
         if (uri.contains("CleaningSpeedingUp") || uri.contains("com.tcl.guard")) return new PresetBadgeDrawable("BOOST");
@@ -282,6 +351,7 @@ public final class KeyStore {
         if (uri.contains("HW17")) return new PresetBadgeDrawable("H3");
         if (uri.contains("HW18")) return new PresetBadgeDrawable("H4");
         if (uri.contains("com.tcl.ui_mediaCenter")) return new PresetBadgeDrawable("MEDIA");
+        if (uri.contains("Catagory=picture")) return new PresetBadgeDrawable("PIC");
         if (uri.contains("WIFI_SETTINGS")) return new PresetBadgeDrawable("WIFI");
         if (uri.contains("SOUND_SETTINGS")) return new PresetBadgeDrawable("SOUND");
         if (uri.contains("android.settings.SETTINGS")) return new PresetBadgeDrawable("GEAR");
@@ -368,6 +438,14 @@ public final class KeyStore {
                 "#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;package=com.tcl.ui_mediaCenter;component=com.tcl.ui_mediaCenter/.main.MainActivity;end",
                 "com.tcl.ui_mediaCenter",
                 new PresetBadgeDrawable("MEDIA"),
+                true
+        ));
+        list.add(new TargetOption(
+                "图像设置",
+                "打开 TCL 图像与亮度模式浮窗",
+                "settings://com.tcl.settings?Type=Settings&Catagory=picture#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.settings;component=com.tcl.settings/.ui.SchemeActivity;end",
+                "com.tcl.settings",
+                new PresetBadgeDrawable("PIC"),
                 true
         ));
         list.add(new TargetOption(
@@ -505,10 +583,10 @@ public final class KeyStore {
             else if ("HIST".equals(kind)) { c1 = 0xFF8B5CF6; c2 = 0xFF6D28D9; }
             else if ("TASK".equals(kind)) { c1 = 0xFF3B82F6; c2 = 0xFF1E40AF; }
             else if ("MEDIA".equals(kind)) { c1 = 0xFFF97316; c2 = 0xFFC2410C; }
+            else if ("PIC".equals(kind)) { c1 = 0xFFF59E0B; c2 = 0xFFD97706; }
             else if ("GEAR".equals(kind)) { c1 = 0xFF64748B; c2 = 0xFF334155; }
             else if ("WIFI".equals(kind)) { c1 = 0xFF0284C7; c2 = 0xFF0369A1; }
             else if ("SOUND".equals(kind)) { c1 = 0xFFEC4899; c2 = 0xFFBE185D; }
-            else if ("MIC".equals(kind)) { c1 = 0xFF6366F1; c2 = 0xFF4338CA; }
 
             rf.set(b.left, b.top, b.right, b.bottom);
             bgPaint.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom, c1, c2, Shader.TileMode.CLAMP));
@@ -604,16 +682,18 @@ public final class KeyStore {
                 c.drawPath(path, fgPaint);
             } else if ("GEAR".equals(kind)) {
                 RemoteCanvasView.drawSixToothGear(c, cx, cy, w * 0.28f, strokePaint, path);
-            } else if ("MIC".equals(kind)) {
-                float r = w * 0.26f;
-                float cw = r * 0.36f;
-                rf.set(cx - cw, cy - r * 0.88f, cx + cw, cy + r * 0.12f);
-                c.drawRoundRect(rf, cw, cw, strokePaint);
-                float ur = r * 0.66f;
-                rf.set(cx - ur, cy - r * 0.56f, cx + ur, cy + r * 0.44f);
-                c.drawArc(rf, 0f, 180f, false, strokePaint);
-                c.drawLine(cx, cy + r * 0.44f, cx, cy + r * 0.88f, strokePaint);
-                c.drawLine(cx - r * 0.38f, cy + r * 0.88f, cx + r * 0.38f, cy + r * 0.88f, strokePaint);
+            } else if ("PIC".equals(kind)) {
+                float r = w * 0.27f;
+                rf.set(cx - r, cy - r * 0.78f, cx + r, cy + r * 0.78f);
+                c.drawRoundRect(rf, w * 0.08f, w * 0.08f, strokePaint);
+                c.drawCircle(cx - r * 0.42f, cy - r * 0.28f, w * 0.055f, fgPaint);
+                path.reset();
+                path.moveTo(cx - r * 0.72f, cy + r * 0.48f);
+                path.lineTo(cx - r * 0.16f, cy - r * 0.05f);
+                path.lineTo(cx + r * 0.14f, cy + r * 0.24f);
+                path.lineTo(cx + r * 0.42f, cy - r * 0.14f);
+                path.lineTo(cx + r * 0.75f, cy + r * 0.48f);
+                c.drawPath(path, strokePaint);
             }
         }
 

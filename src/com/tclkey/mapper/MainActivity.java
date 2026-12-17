@@ -2,6 +2,7 @@ package com.tclkey.mapper;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -11,6 +12,7 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -20,22 +22,28 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
 
     private RemoteCanvasView remoteView;
     private LinearLayout slotListBox;
     private TextView permBadge;
+    private TextView wirelessAdbBtn;
     private List<KeyStore.TargetOption> cachedPresets;
     private List<KeyStore.TargetOption> cachedApps;
     private int lastFocusedSlot = 0;
+    private AlertDialog activeDialog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
 
+        KeyStore.cleanupLegacyVoiceState(this);
         KeyStore.ensureInitialBackup(this);
         cachedPresets = KeyStore.buildPresets(this);
         cachedApps = KeyStore.loadInstalledApps(this);
@@ -47,8 +55,31 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        cachedApps = KeyStore.loadInstalledApps(this);
         updatePermBadge();
+        updateWirelessAdbBtn();
         renderSlotList();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_MENU
+                && event.getRepeatCount() == 0
+                && (activeDialog == null || !activeDialog.isShowing())) {
+            int idx = Math.max(0, Math.min(lastFocusedSlot, KeyStore.SLOTS.length - 1));
+            KeyStore.BoundInfo info = KeyStore.readBound(this, KeyStore.SLOTS[idx]);
+            if (info.intentUri != null && !info.intentUri.isEmpty()) {
+                Toast.makeText(this, "正在测试：" + info.label, Toast.LENGTH_SHORT).show();
+                String err = KeyStore.launchIntentUri(this, info.intentUri);
+                if (err != null) {
+                    Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                }
+            } else {
+                Toast.makeText(this, "当前按键暂未绑定目标", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     private int dp(int v) {
@@ -97,7 +128,7 @@ public class MainActivity extends Activity {
         titleCol.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("上下选择遥控器按键 · 按确认键更换应用或信号源");
+        subtitle.setText("上下选择按键 · 按确认键更改 · 按菜单键直接测试");
         subtitle.setTextColor(0xFF8B99AE);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         subtitle.setPadding(0, dp(3), 0, 0);
@@ -147,14 +178,28 @@ public class MainActivity extends Activity {
         footHint.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         footer.addView(footHint);
 
-        TextView restoreBtn = makeActionButton("恢复首次备份", 0xFF18202E, 0xFF4DA3FF);
-        restoreBtn.setOnClickListener(new View.OnClickListener() {
+        wirelessAdbBtn = makeActionButton("无线调试: 检测中", 0xFF18202E, 0xFF3FD070);
+        LinearLayout.LayoutParams adbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        adbLp.rightMargin = dp(10);
+        wirelessAdbBtn.setLayoutParams(adbLp);
+        wirelessAdbBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                confirmRestore();
+                toggleWirelessAdb();
             }
         });
-        footer.addView(restoreBtn);
+        footer.addView(wirelessAdbBtn);
+        updateWirelessAdbBtn();
+
+        TextView backupBtn = makeActionButton("备份管理", 0xFF18202E, 0xFF4DA3FF);
+        backupBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openBackupDialog();
+            }
+        });
+        footer.addView(backupBtn);
 
         rightCol.addView(footer);
         root.addView(rightCol);
@@ -184,6 +229,7 @@ public class MainActivity extends Activity {
         PackageManager pm = getPackageManager();
         View toFocus = null;
 
+        lastFocusedSlot = Math.max(0, Math.min(lastFocusedSlot, KeyStore.SLOTS.length - 1));
         for (int i = 0; i < KeyStore.SLOTS.length; i++) {
             final int slotIndex = i;
             final KeyStore.KeySlot slot = KeyStore.SLOTS[i];
@@ -410,28 +456,16 @@ public class MainActivity extends Activity {
         final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
                 .setView(container)
                 .create();
-
-        if (slot.allowClearToDefault) {
-            View defRow = makePickerRow("↺ 恢复默认（小T语音）", "清除自定义，恢复原厂语音助手", new KeyStore.PresetBadgeDrawable("MIC"), 0xFF38BDF8);
-            defRow.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (!KeyStore.hasWriteSecureSettings(MainActivity.this)) {
-                        Toast.makeText(MainActivity.this, "缺少 WRITE_SECURE_SETTINGS 权限", Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    dialog.dismiss();
-                    if (KeyStore.clearBoundToDefault(MainActivity.this, slot)) {
-                        Toast.makeText(MainActivity.this, "已恢复默认：" + slot.title, Toast.LENGTH_SHORT).show();
-                        renderSlotList();
-                    }
-                }
-            });
-            listBox.addView(defRow);
-        }
+        activeDialog = dialog;
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                if (activeDialog == dialog) activeDialog = null;
+            }
+        });
 
         if (current.intentUri != null && !current.intentUri.isEmpty()) {
-            View testRow = makePickerRow("▶ 立即测试当前绑定", "直接试启：" + current.label, null, 0xFF3FD070);
+            View testRow = makePickerRow("▶ 立即测试当前绑定", "直接试启：" + current.label, null, 0xFF3FD070, false);
             testRow.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -447,7 +481,8 @@ public class MainActivity extends Activity {
 
         listBox.addView(makeMiniGroupHeader("常用系统功能（直启）", dp(12)));
         for (final KeyStore.TargetOption opt : cachedPresets) {
-            View row = makePickerRow(opt.label, opt.subtitle, opt.icon, slot.accentColor);
+            boolean isCurrent = isTargetBound(opt, current);
+            View row = makePickerRow(opt.label, opt.subtitle, opt.icon, slot.accentColor, isCurrent);
             row.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -459,7 +494,8 @@ public class MainActivity extends Activity {
 
         listBox.addView(makeMiniGroupHeader("本机已安装应用（" + cachedApps.size() + " 个）", dp(14)));
         for (final KeyStore.TargetOption opt : cachedApps) {
-            View row = makePickerRow(opt.label, opt.subtitle, opt.icon, slot.accentColor);
+            boolean isCurrent = isTargetBound(opt, current);
+            View row = makePickerRow(opt.label, opt.subtitle, opt.icon, slot.accentColor, isCurrent);
             row.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -476,7 +512,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    private View makePickerRow(String title, String subtitle, Drawable icon, int focusColor) {
+    private boolean isTargetBound(KeyStore.TargetOption opt, KeyStore.BoundInfo current) {
+        if (current == null || current.intentUri == null || current.intentUri.isEmpty()) return false;
+        if (current.intentUri.equals(opt.intentUri)) return true;
+        if (!opt.isPreset && opt.packageName != null && opt.packageName.equals(current.packageName)) {
+            for (KeyStore.TargetOption p : cachedPresets) {
+                if (current.intentUri.equals(p.intentUri)) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private View makePickerRow(String title, String subtitle, Drawable icon, int focusColor, boolean isCurrent) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -489,9 +537,9 @@ public class MainActivity extends Activity {
         row.setLayoutParams(lp);
 
         GradientDrawable normal = new GradientDrawable();
-        normal.setColor(0xFF0B101B);
+        normal.setColor(isCurrent ? 0xFF102030 : 0xFF0B101B);
         normal.setCornerRadius(dp(11));
-        normal.setStroke(dp(1), 0xFF1F2A3C);
+        normal.setStroke(dp(1), isCurrent ? focusColor : 0xFF1F2A3C);
 
         GradientDrawable focused = new GradientDrawable();
         focused.setColor(0xFF1E293D);
@@ -534,6 +582,25 @@ public class MainActivity extends Activity {
         col.addView(t2);
 
         row.addView(col);
+
+        if (isCurrent) {
+            TextView tag = new TextView(this);
+            tag.setText("当前绑定");
+            tag.setTextColor(focusColor);
+            tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            tag.setTypeface(Typeface.DEFAULT_BOLD);
+            tag.setPadding(dp(9), dp(4), dp(9), dp(4));
+            GradientDrawable tagBg = new GradientDrawable();
+            tagBg.setCornerRadius(dp(9));
+            tagBg.setColor((focusColor & 0x00FFFFFF) | 0x2A000000);
+            tagBg.setStroke(dp(1), focusColor);
+            tag.setBackground(tagBg);
+            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tagLp.leftMargin = dp(10);
+            tag.setLayoutParams(tagLp);
+            row.addView(tag);
+        }
         return row;
     }
 
@@ -552,13 +619,128 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void updateWirelessAdbBtn() {
+        if (wirelessAdbBtn == null) return;
+        boolean on = KeyStore.isWirelessAdbEnabled(this);
+        wirelessAdbBtn.setText(on ? "无线调试: 已开启" : "无线调试: 已关闭");
+        wirelessAdbBtn.setTextColor(on ? 0xFF5CE086 : 0xFFE6EDF3);
+    }
+
+    private void toggleWirelessAdb() {
+        if (!KeyStore.hasWriteSecureSettings(this)) {
+            Toast.makeText(this, "缺少 WRITE_SECURE_SETTINGS 权限", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean currentlyOn = KeyStore.isWirelessAdbEnabled(this);
+        if (!currentlyOn) {
+            if (KeyStore.setWirelessAdbEnabled(this, true)) {
+                Toast.makeText(this, "无线调试已开启", Toast.LENGTH_SHORT).show();
+                updateWirelessAdbBtn();
+            } else {
+                Toast.makeText(this, "切换失败", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        AlertDialog confirm = new AlertDialog.Builder(this)
+                .setTitle("确认关闭无线调试？")
+                .setMessage("关闭后将断开当前 ADB 连接，后续如需再连需在本机或电视设置里重新开启。")
+                .setPositiveButton("确认关闭", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (KeyStore.setWirelessAdbEnabled(MainActivity.this, false)) {
+                            Toast.makeText(MainActivity.this, "无线调试已关闭", Toast.LENGTH_SHORT).show();
+                            updateWirelessAdbBtn();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        activeDialog = confirm;
+        confirm.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                if (activeDialog == confirm) activeDialog = null;
+            }
+        });
+        confirm.show();
+    }
+
+    private void openBackupDialog() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable dlgBg = new GradientDrawable();
+        dlgBg.setColor(0xFF111827);
+        dlgBg.setCornerRadius(dp(18));
+        dlgBg.setStroke(dp(1), 0xFF2B384F);
+        container.setBackground(dlgBg);
+        container.setPadding(dp(26), dp(22), dp(26), dp(22));
+
+        TextView head = new TextView(this);
+        head.setText("备份管理");
+        head.setTextColor(0xFFFFFFFF);
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        container.addView(head);
+
+        long ts = KeyStore.getBackupTimestamp(this);
+        String tsText = ts > 0
+                ? ("上次保存：" + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(ts)))
+                : (KeyStore.hasBackup(this) ? "已有初始默认备份" : "暂无备份快照");
+        TextView sub = new TextView(this);
+        sub.setText(tsText);
+        sub.setTextColor(0xFF8B99AE);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        sub.setPadding(0, dp(4), 0, dp(12));
+        container.addView(sub);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+                .setView(container)
+                .create();
+        activeDialog = dialog;
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                if (activeDialog == dialog) activeDialog = null;
+            }
+        });
+
+        View saveRow = makePickerRow("💾 保存当前配置为备份", "将当前 5 颗按键绑定更新为备份快照", null, 0xFF3FD070, false);
+        saveRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                KeyStore.saveCurrentAsBackup(MainActivity.this);
+                dialog.dismiss();
+                Toast.makeText(MainActivity.this, "已保存当前 5 键配置为备份", Toast.LENGTH_SHORT).show();
+            }
+        });
+        container.addView(saveRow);
+
+        if (KeyStore.hasBackup(this)) {
+            View restoreRow = makePickerRow("↺ 恢复已保存的备份", "回滚至上次保存的快捷键配置", null, 0xFF4DA3FF, false);
+            restoreRow.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    confirmRestore();
+                }
+            });
+            container.addView(restoreRow);
+        }
+
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dialog.getWindow().setLayout(dp(560), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
     private void confirmRestore() {
         if (!KeyStore.hasWriteSecureSettings(this)) {
             Toast.makeText(this, "缺少 WRITE_SECURE_SETTINGS 权限", Toast.LENGTH_SHORT).show();
             return;
         }
         if (KeyStore.restoreBackup(this)) {
-            Toast.makeText(this, "已恢复为首次打开时的快捷键配置", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已恢复为保存的快捷键配置", Toast.LENGTH_SHORT).show();
             renderSlotList();
         } else {
             Toast.makeText(this, "没有找到可恢复的备份", Toast.LENGTH_SHORT).show();
