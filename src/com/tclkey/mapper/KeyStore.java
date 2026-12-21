@@ -203,6 +203,18 @@ public final class KeyStore {
         }
     }
 
+    public static boolean isAutoWirelessAdbOnBoot(Context ctx) {
+        return ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE)
+                .getBoolean("auto_adb_wifi_on_boot", true);
+    }
+
+    public static void setAutoWirelessAdbOnBoot(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("auto_adb_wifi_on_boot", enabled)
+                .apply();
+    }
+
     public static boolean isWirelessAdbEnabled(Context ctx) {
         return Settings.Global.getInt(ctx.getContentResolver(), "adb_wifi_enabled", 0) == 1;
     }

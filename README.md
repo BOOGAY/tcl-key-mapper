@@ -33,6 +33,10 @@ adb shell pm grant com.tclkey.mapper android.permission.WRITE_SECURE_SETTINGS
 
 ## 版本记录
 
+### v2.7.0
+- 新增 **开机自动保持无线调试常开**（`BootAdbReceiver`）：电视每次重启并联网后自动将 `adb_wifi_enabled` 置为开启，执行完立刻退出，依然保持零后台常驻
+- 底部「无线调试」按钮升级为管理弹窗，可一键立即开关无线调试或切换开机自启
+
 ### v2.6.0
 - 移除未 Root 无法稳定接管的底部「语音键」选项（保留完整 Q10L 遥控器外观，只保留零后台 100% 稳定触发的 5 颗实体键），并自动清理旧版残留测试键值
 - 新增内置系统功能直启：**图像设置**（直达 TCL 图像设置浮窗）

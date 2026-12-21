@@ -186,7 +186,7 @@ public class MainActivity extends Activity {
         wirelessAdbBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                toggleWirelessAdb();
+                openWirelessAdbDialog();
             }
         });
         footer.addView(wirelessAdbBtn);
@@ -622,8 +622,97 @@ public class MainActivity extends Activity {
     private void updateWirelessAdbBtn() {
         if (wirelessAdbBtn == null) return;
         boolean on = KeyStore.isWirelessAdbEnabled(this);
-        wirelessAdbBtn.setText(on ? "无线调试: 已开启" : "无线调试: 已关闭");
-        wirelessAdbBtn.setTextColor(on ? 0xFF5CE086 : 0xFFE6EDF3);
+        boolean autoBoot = KeyStore.isAutoWirelessAdbOnBoot(this);
+        if (on && autoBoot) {
+            wirelessAdbBtn.setText("无线调试: 开机常开");
+            wirelessAdbBtn.setTextColor(0xFF5CE086);
+        } else if (on) {
+            wirelessAdbBtn.setText("无线调试: 已开启");
+            wirelessAdbBtn.setTextColor(0xFF5CE086);
+        } else {
+            wirelessAdbBtn.setText(autoBoot ? "无线调试: 待开机自启" : "无线调试: 已关闭");
+            wirelessAdbBtn.setTextColor(0xFFE6EDF3);
+        }
+    }
+
+    private void openWirelessAdbDialog() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable dlgBg = new GradientDrawable();
+        dlgBg.setColor(0xFF111827);
+        dlgBg.setCornerRadius(dp(18));
+        dlgBg.setStroke(dp(1), 0xFF2B384F);
+        container.setBackground(dlgBg);
+        container.setPadding(dp(26), dp(22), dp(26), dp(22));
+
+        TextView head = new TextView(this);
+        head.setText("无线调试设置");
+        head.setTextColor(0xFFFFFFFF);
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        container.addView(head);
+
+        final boolean currentlyOn = KeyStore.isWirelessAdbEnabled(this);
+        final boolean autoBoot = KeyStore.isAutoWirelessAdbOnBoot(this);
+
+        TextView sub = new TextView(this);
+        sub.setText("当前状态：" + (currentlyOn ? "已开启" : "已关闭") + "  ·  开机自启：" + (autoBoot ? "已开启" : "已关闭"));
+        sub.setTextColor(0xFF8B99AE);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        sub.setPadding(0, dp(4), 0, dp(12));
+        container.addView(sub);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+                .setView(container)
+                .create();
+        activeDialog = dialog;
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                if (activeDialog == dialog) activeDialog = null;
+            }
+        });
+
+        View toggleNowRow = makePickerRow(
+                currentlyOn ? "关闭无线调试" : "立即开启无线调试",
+                currentlyOn ? "关闭后将断开当前 ADB 连接" : "立即启用 ADB 无线调试端口",
+                null,
+                currentlyOn ? 0xFFFF6B6B : 0xFF3FD070,
+                currentlyOn);
+        toggleNowRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                toggleWirelessAdb();
+            }
+        });
+        container.addView(toggleNowRow);
+
+        View bootRow = makePickerRow(
+                autoBoot ? "开机自动保持无线调试：已开启" : "开机自动保持无线调试：已关闭",
+                "电视重启联网后自动恢复无线调试，执行完即退出零后台",
+                null,
+                0xFF4DA3FF,
+                autoBoot);
+        bootRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !autoBoot;
+                KeyStore.setAutoWirelessAdbOnBoot(MainActivity.this, next);
+                dialog.dismiss();
+                updateWirelessAdbBtn();
+                Toast.makeText(MainActivity.this,
+                        next ? "已开启：每次开机自动恢复无线调试" : "已关闭开机自动开启无线调试",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        container.addView(bootRow);
+
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dialog.getWindow().setLayout(dp(580), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     private void toggleWirelessAdb() {
