@@ -39,18 +39,20 @@ final class BindingStore {
         return context.getSharedPreferences(DeviceSettings.BACKUP_PREFS, Context.MODE_PRIVATE);
     }
 
-    static void ensureInitialBackup(Context context) {
-        if (!hasBackup(context) && DeviceSettings.hasWriteSecureSettings(context)) {
-            saveCurrentAsBackup(context);
-        }
+    // SharedPreferences can update its memory cache even if the disk commit fails.
+    private static boolean uncommitted;
+
+    static boolean ensureInitialBackup(Context context) {
+        return hasBackup(context) || (DeviceSettings.hasWriteSecureSettings(context)
+                && saveCurrentAsBackup(context));
     }
 
     static boolean hasBackup(Context context) {
-        return preferences(context).getBoolean("has_backup", false);
+        return !uncommitted && preferences(context).getBoolean("has_backup", false);
     }
 
     static long getBackupTimestamp(Context context) {
-        return preferences(context).getLong("backup_time", 0L);
+        return hasBackup(context) ? preferences(context).getLong("backup_time", 0L) : 0L;
     }
 
     static boolean saveCurrentAsBackup(Context context) {
@@ -61,8 +63,10 @@ final class BindingStore {
                 // putString(key, null) removes stale values, including CustomKeyList.
                 editor.putString(entry.getKey(), entry.getValue());
             }
-            return editor.putBoolean("has_backup", true)
+            uncommitted = true;
+            uncommitted = !editor.putBoolean("has_backup", true)
                     .putLong("backup_time", System.currentTimeMillis()).commit();
+            return !uncommitted;
         } catch (RuntimeException error) {
             return false;
         }
@@ -134,6 +138,7 @@ final class BindingStore {
 
     static KeyConfiguration.Result writeBound(Context ctx, KeySlot slot, TargetCatalog.TargetOption opt) {
         if (!DeviceSettings.hasWriteSecureSettings(ctx)) return KeyConfiguration.Result.FAILED;
+        if (!ensureInitialBackup(ctx)) return KeyConfiguration.Result.BACKUP_FAILED;
         try {
             JSONObject behavior = new JSONObject();
             behavior.put("keyaction", 1);

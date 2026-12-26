@@ -46,6 +46,21 @@ public final class KeyConfigurationTest {
         assert bind(tv, KeySlot.BILI, "new") == Result.FAILED;
         assert restore(tv, saved::get) == Result.FAILED;
         assert tv.get(APP) == null && "invalid".equals(tv.get(LIST));
+        try {
+            snapshot(tv);
+            throw new AssertionError("An invalid list must not replace a working backup");
+        } catch (IllegalArgumentException expected) {
+            assert expected.getCause() instanceof org.json.JSONException;
+        }
+
+        Fake concurrent = new Fake() {
+            @Override public boolean put(String key, String value) {
+                if (APP.equals(key) && value != null) values.put(LIST, "[123]");
+                return super.put(key, value);
+            }
+        };
+        assert bind(concurrent, KeySlot.BILI, "new") == Result.FAILED;
+        assert "[123]".equals(concurrent.get(LIST)) && concurrent.get(APP) == null;
 
         for (int failedWrite = 1; failedWrite <= 6; failedWrite++) {
             for (int mode = 0; mode < 3; mode++) {

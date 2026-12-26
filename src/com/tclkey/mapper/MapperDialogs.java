@@ -62,6 +62,7 @@ final class MapperDialogs {
         String message;
         switch (result) {
             case OK: message = success; break;
+            case BACKUP_FAILED: message = "无法保存初始备份，未更改按键"; break;
             case ROLLBACK_INCOMPLETE: message = "部分设置未能回滚，请检查当前按键配置"; break;
             default: message = "写入失败，请检查授权和按键设置";
         }

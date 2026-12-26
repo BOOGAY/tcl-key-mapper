@@ -22,22 +22,29 @@ final class KeyConfiguration {
     }
 
     enum Result {
-        OK, FAILED, ROLLBACK_INCOMPLETE
+        OK, FAILED, BACKUP_FAILED, ROLLBACK_INCOMPLETE
     }
 
     // A missing value in the v1 backup is a real unbound slot, not "skip this key".
     static Map<String, String> snapshot(Reader source) {
         Map<String, String> saved = new LinkedHashMap<>();
         for (KeySlot slot : KeySlot.ALL) saved.put(slot.settingKey, source.get(slot.settingKey));
-        saved.put(LIST, source.get(LIST));
+        String list = source.get(LIST);
+        try {
+            parseList(list);
+        } catch (JSONException invalid) {
+            throw new IllegalArgumentException("Unreadable CustomKeyList", invalid);
+        }
+        saved.put(LIST, list);
         return saved;
     }
 
     static Result restore(Settings settings, Reader backup) {
         try {
             Map<String, String> values = snapshot(backup);
-            values.put(LIST, mergeList(settings.get(LIST), values.get(LIST)));
-            return apply(settings, values);
+            String current = settings.get(LIST);
+            values.put(LIST, mergeList(current, values.get(LIST)));
+            return apply(settings, values, current);
         } catch (JSONException | RuntimeException failure) {
             return Result.FAILED;
         }
@@ -51,12 +58,13 @@ final class KeyConfiguration {
                 String current = settings.get(LIST);
                 JSONArray list = parseList(current);
                 String code = Integer.toString(slot.keycode);
-                if (!contains(list, code)) values.put(LIST, list.put(code).toString());
+                values.put(LIST, contains(list, code) ? current : list.put(code).toString());
+                return apply(settings, values, current);
             } catch (JSONException | RuntimeException failure) {
                 return Result.FAILED;
             }
         }
-        return apply(settings, values);
+        return apply(settings, values, null);
     }
 
     private static JSONArray parseList(String raw) throws JSONException {
@@ -95,14 +103,19 @@ final class KeyConfiguration {
     }
 
     // Settings.Global has no multi-key transaction. Verify every write and unwind in reverse.
-    private static Result apply(Settings settings, Map<String, String> desired) {
+    private static Result apply(Settings settings, Map<String, String> desired, String listRead) {
         Map<String, String> original = new LinkedHashMap<>();
         List<String> attempted = new ArrayList<>();
         try {
-            for (String key : desired.keySet()) original.put(key, settings.get(key));
+            for (String key : desired.keySet()) {
+                original.put(key, LIST.equals(key) ? listRead : settings.get(key));
+            }
             for (Map.Entry<String, String> entry : desired.entrySet()) {
                 String key = entry.getKey();
                 String value = entry.getValue();
+                if (!Objects.equals(settings.get(key), original.get(key))) {
+                    return rollback(settings, original, attempted);
+                }
                 if (Objects.equals(original.get(key), value)) continue;
                 attempted.add(key);
                 if (!settings.put(key, value) || !Objects.equals(settings.get(key), value)) {
