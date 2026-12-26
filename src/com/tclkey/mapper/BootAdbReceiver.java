@@ -21,7 +21,7 @@ public class BootAdbReceiver extends BroadcastReceiver {
         if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             return;
         }
-        if (!KeyStore.isAutoWirelessAdbOnBoot(context) || !KeyStore.hasWriteSecureSettings(context)) {
+        if (!DeviceSettings.isAutoWirelessAdbOnBoot(context) || !DeviceSettings.hasWriteSecureSettings(context)) {
             return;
         }
         final PendingResult pr = goAsync();
@@ -36,7 +36,7 @@ public class BootAdbReceiver extends BroadcastReceiver {
                         }
                         Thread.sleep(2000);
                     }
-                    boolean ok = KeyStore.setWirelessAdbEnabled(appCtx, true);
+                    boolean ok = DeviceSettings.setWirelessAdbEnabled(appCtx, true);
                     Log.i(TAG, "Auto-enable adb_wifi_enabled on boot => " + ok);
                 } catch (Throwable t) {
                     Log.w(TAG, "BootAdbReceiver error", t);

@@ -17,7 +17,7 @@ import android.view.View;
  */
 public class RemoteCanvasView extends View {
 
-    private int activeSlot = 0; // 0..4 matching KeyStore.SLOTS
+    private KeySlot activeSlot = KeySlot.RED;
     private String activeLabel = "";
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -25,14 +25,6 @@ public class RemoteCanvasView extends View {
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Path path = new Path();
-
-    private static final int[] SLOT_COLORS = new int[] {
-        0xFFFF4D42, // 0: 红键
-        0xFF39D353, // 1: 绿键
-        0xFF4C9BFF, // 2: 蓝键
-        0xFFFB7299, // 3: bilibili
-        0xFF2ED573, // 4: 奇异果TV
-    };
 
     public RemoteCanvasView(Context context) {
         super(context);
@@ -43,8 +35,8 @@ public class RemoteCanvasView extends View {
         textPaint.setTextAlign(Paint.Align.CENTER);
     }
 
-    public void setActiveSlot(int index, String label) {
-        this.activeSlot = Math.max(0, Math.min(SLOT_COLORS.length - 1, index));
+    public void setActiveSlot(KeySlot slot, String label) {
+        this.activeSlot = slot;
         this.activeLabel = (label != null) ? label : "";
         invalidate();
     }
@@ -56,7 +48,7 @@ public class RemoteCanvasView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        int accent = SLOT_COLORS[activeSlot];
+        int accent = activeSlot.accentColor;
 
         // 1. Ambient backlight halo behind remote
         float cx = w * 0.46f;
@@ -133,9 +125,10 @@ public class RemoteCanvasView extends View {
         float activeBtnX = right;
         float activeBtnY = r3Y;
 
-        for (int i = 0; i < 3; i++) {
-            boolean isSel = (activeSlot == i);
-            drawColorDotKey(c, colorXs[i], r3Y, btnR, SLOT_COLORS[i], isSel);
+        for (int i = 0; i < KeySlot.COLOR_KEYS.size(); i++) {
+            KeySlot slot = KeySlot.COLOR_KEYS.get(i);
+            boolean isSel = (activeSlot == slot);
+            drawColorDotKey(c, colorXs[i], r3Y, btnR, slot.accentColor, isSel);
             if (isSel) {
                 activeBtnX = colorXs[i] + btnR;
                 activeBtnY = r3Y;
@@ -210,15 +203,15 @@ public class RemoteCanvasView extends View {
         textPaint.setFakeBoldText(true);
         textPaint.setTextSize(sharedTextSize);
         float maxW = pillW * 0.82f;
-        float widest = Math.max(textPaint.measureText("bilibili"), textPaint.measureText("奇异果TV"));
+        float widest = Math.max(textPaint.measureText(KeySlot.BILI.badge), textPaint.measureText(KeySlot.IQIYI.badge));
         if (widest > maxW && widest > 0f) {
             sharedTextSize = sharedTextSize * (maxW / widest);
         }
 
-        boolean selBili = (activeSlot == 3);
-        boolean selIqiyi = (activeSlot == 4);
-        drawAppPillKey(c, p1L, r7Y - pillH / 2f, p1L + pillW, r7Y + pillH / 2f, "bilibili", sharedTextSize, SLOT_COLORS[3], selBili);
-        drawAppPillKey(c, p2L, r7Y - pillH / 2f, p2L + pillW, r7Y + pillH / 2f, "奇异果TV", sharedTextSize, SLOT_COLORS[4], selIqiyi);
+        boolean selBili = (activeSlot == KeySlot.BILI);
+        boolean selIqiyi = (activeSlot == KeySlot.IQIYI);
+        drawAppPillKey(c, p1L, r7Y - pillH / 2f, p1L + pillW, r7Y + pillH / 2f, KeySlot.BILI.badge, sharedTextSize, KeySlot.BILI.accentColor, selBili);
+        drawAppPillKey(c, p2L, r7Y - pillH / 2f, p2L + pillW, r7Y + pillH / 2f, KeySlot.IQIYI.badge, sharedTextSize, KeySlot.IQIYI.accentColor, selIqiyi);
         if (selBili) {
             activeBtnX = p1L + pillW;
             activeBtnY = r7Y;

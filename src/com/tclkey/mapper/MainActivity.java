@@ -1,8 +1,6 @@
 package com.tclkey.mapper;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -22,40 +20,30 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.List;
-import java.util.Locale;
-
 public class MainActivity extends Activity {
 
     private RemoteCanvasView remoteView;
     private LinearLayout slotListBox;
     private TextView permBadge;
     private TextView wirelessAdbBtn;
-    private List<KeyStore.TargetOption> cachedPresets;
-    private List<KeyStore.TargetOption> cachedApps;
-    private int lastFocusedSlot = 0;
-    private AlertDialog activeDialog;
+    private KeySlot lastFocusedSlot = KeySlot.RED;
+    private MapperDialogs dialogs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        KeyStore.cleanupLegacyVoiceState(this);
-        KeyStore.ensureInitialBackup(this);
-        cachedPresets = KeyStore.buildPresets(this);
-        cachedApps = KeyStore.loadInstalledApps(this);
-
+        DeviceSettings.cleanupLegacyVoiceState(this);
+        dialogs = new MapperDialogs(this);
         setContentView(buildRootView());
-        renderSlotList();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        cachedApps = KeyStore.loadInstalledApps(this);
+        BindingStore.ensureInitialBackup(this);
+        dialogs.refreshApps();
         updatePermBadge();
         updateWirelessAdbBtn();
         renderSlotList();
@@ -65,12 +53,11 @@ public class MainActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_MENU
                 && event.getRepeatCount() == 0
-                && (activeDialog == null || !activeDialog.isShowing())) {
-            int idx = Math.max(0, Math.min(lastFocusedSlot, KeyStore.SLOTS.length - 1));
-            KeyStore.BoundInfo info = KeyStore.readBound(this, KeyStore.SLOTS[idx]);
+                && !dialogs.isShowing()) {
+            BindingStore.BoundInfo info = BindingStore.readBound(this, lastFocusedSlot);
             if (info.intentUri != null && !info.intentUri.isEmpty()) {
                 Toast.makeText(this, "正在测试：" + info.label, Toast.LENGTH_SHORT).show();
-                String err = KeyStore.launchIntentUri(this, info.intentUri);
+                String err = TargetCatalog.launchIntentUri(this, info.intentUri);
                 if (err != null) {
                     Toast.makeText(this, err, Toast.LENGTH_LONG).show();
                 }
@@ -82,7 +69,7 @@ public class MainActivity extends Activity {
         return super.onKeyDown(keyCode, event);
     }
 
-    private int dp(int v) {
+    int dp(int v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
@@ -186,7 +173,7 @@ public class MainActivity extends Activity {
         wirelessAdbBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openWirelessAdbDialog();
+                dialogs.openWirelessAdbDialog();
             }
         });
         footer.addView(wirelessAdbBtn);
@@ -196,7 +183,7 @@ public class MainActivity extends Activity {
         backupBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openBackupDialog();
+                dialogs.openBackupDialog();
             }
         });
         footer.addView(backupBtn);
@@ -207,7 +194,7 @@ public class MainActivity extends Activity {
     }
 
     private void updatePermBadge() {
-        boolean ok = KeyStore.hasWriteSecureSettings(this);
+        boolean ok = DeviceSettings.hasWriteSecureSettings(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(14));
         if (ok) {
@@ -224,39 +211,34 @@ public class MainActivity extends Activity {
         permBadge.setBackground(bg);
     }
 
-    private void renderSlotList() {
+    void renderSlotList() {
         slotListBox.removeAllViews();
         PackageManager pm = getPackageManager();
         View toFocus = null;
 
-        lastFocusedSlot = Math.max(0, Math.min(lastFocusedSlot, KeyStore.SLOTS.length - 1));
-        for (int i = 0; i < KeyStore.SLOTS.length; i++) {
-            final int slotIndex = i;
-            final KeyStore.KeySlot slot = KeyStore.SLOTS[i];
-            final KeyStore.BoundInfo info = KeyStore.readBound(this, slot);
-
-            if (i == 0) {
-                slotListBox.addView(makeMiniGroupHeader("三色自定义键", 0));
-            } else if (i == 3) {
-                slotListBox.addView(makeMiniGroupHeader("应用直达键", dp(10)));
+        boolean first = true;
+        boolean appGroup = false;
+        for (KeySlot slot : KeySlot.ALL) {
+            BindingStore.BoundInfo info = BindingStore.readBound(this, slot);
+            if (first || appGroup != slot.inCustomKeyList) {
+                appGroup = slot.inCustomKeyList;
+                slotListBox.addView(makeMiniGroupHeader(appGroup ? "应用直达键" : "三色自定义键", first ? 0 : dp(10)));
+                first = false;
             }
-
-            View row = makeSlotRow(slotIndex, slot, info, pm);
+            View row = makeSlotRow(slot, info, pm);
             slotListBox.addView(row);
-            if (i == lastFocusedSlot) {
+            if (slot == lastFocusedSlot) {
                 toFocus = row;
+                remoteView.setActiveSlot(slot, info.label);
             }
         }
-
-        KeyStore.BoundInfo activeInfo = KeyStore.readBound(this, KeyStore.SLOTS[lastFocusedSlot]);
-        remoteView.setActiveSlot(lastFocusedSlot, activeInfo.label);
 
         if (toFocus != null) {
             toFocus.requestFocus();
         }
     }
 
-    private TextView makeMiniGroupHeader(String text, int topMargin) {
+    TextView makeMiniGroupHeader(String text, int topMargin) {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(0xFF7C8AA1);
@@ -270,8 +252,8 @@ public class MainActivity extends Activity {
         return tv;
     }
 
-    private View makeSlotRow(final int index, final KeyStore.KeySlot slot,
-                             final KeyStore.BoundInfo info, PackageManager pm) {
+    private View makeSlotRow(final KeySlot slot,
+                             final BindingStore.BoundInfo info, PackageManager pm) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -308,7 +290,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(38), dp(38));
         icLp.rightMargin = dp(14);
         iconView.setLayoutParams(icLp);
-        Drawable d = KeyStore.resolveBoundIcon(pm, info);
+        Drawable d = TargetCatalog.resolveBoundIcon(pm, info);
         if (d != null) {
             iconView.setImageDrawable(d);
         } else {
@@ -357,8 +339,8 @@ public class MainActivity extends Activity {
             public void onFocusChange(View v, boolean hasFocus) {
                 v.animate().scaleX(hasFocus ? 1.02f : 1.0f).scaleY(hasFocus ? 1.02f : 1.0f).setDuration(110).start();
                 if (hasFocus) {
-                    lastFocusedSlot = index;
-                    remoteView.setActiveSlot(index, info.label);
+                    lastFocusedSlot = slot;
+                    remoteView.setActiveSlot(slot, info.label);
                 }
             }
         });
@@ -366,8 +348,8 @@ public class MainActivity extends Activity {
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                lastFocusedSlot = index;
-                openPickerDialog(slot, info);
+                lastFocusedSlot = slot;
+                dialogs.openPickerDialog(slot, info);
             }
         });
         return row;
@@ -419,210 +401,10 @@ public class MainActivity extends Activity {
         return btn;
     }
 
-    private void openPickerDialog(final KeyStore.KeySlot slot, final KeyStore.BoundInfo current) {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable dlgBg = new GradientDrawable();
-        dlgBg.setColor(0xFF111827);
-        dlgBg.setCornerRadius(dp(18));
-        dlgBg.setStroke(dp(1), 0xFF2B384F);
-        container.setBackground(dlgBg);
-        container.setPadding(dp(26), dp(22), dp(26), dp(22));
-
-        TextView head = new TextView(this);
-        head.setText(slot.title);
-        head.setTextColor(0xFFFFFFFF);
-        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        head.setTypeface(Typeface.DEFAULT_BOLD);
-        container.addView(head);
-
-        TextView curLine = new TextView(this);
-        curLine.setText("当前绑定：" + current.label + "  ·  " + current.detail);
-        curLine.setTextColor(0xFF8B99AE);
-        curLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        curLine.setPadding(0, dp(4), 0, dp(14));
-        container.addView(curLine);
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(360));
-        scroll.setLayoutParams(sLp);
-
-        LinearLayout listBox = new LinearLayout(this);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(listBox);
-        container.addView(scroll);
-
-        final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
-                .setView(container)
-                .create();
-        activeDialog = dialog;
-        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface d) {
-                if (activeDialog == dialog) activeDialog = null;
-            }
-        });
-
-        if (current.intentUri != null && !current.intentUri.isEmpty()) {
-            View testRow = makePickerRow("▶ 立即测试当前绑定", "直接试启：" + current.label, null, 0xFF3FD070, false);
-            testRow.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    dialog.dismiss();
-                    String err = KeyStore.launchIntentUri(MainActivity.this, current.intentUri);
-                    if (err != null) {
-                        Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
-                    }
-                }
-            });
-            listBox.addView(testRow);
-        }
-
-        listBox.addView(makeMiniGroupHeader("常用系统功能（直启）", dp(12)));
-        for (final KeyStore.TargetOption opt : cachedPresets) {
-            boolean isCurrent = isTargetBound(opt, current);
-            View row = makePickerRow(opt.label, opt.subtitle, opt.icon, slot.accentColor, isCurrent);
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    applySelection(slot, opt, dialog);
-                }
-            });
-            listBox.addView(row);
-        }
-
-        listBox.addView(makeMiniGroupHeader("本机已安装应用（" + cachedApps.size() + " 个）", dp(14)));
-        for (final KeyStore.TargetOption opt : cachedApps) {
-            boolean isCurrent = isTargetBound(opt, current);
-            View row = makePickerRow(opt.label, opt.subtitle, opt.icon, slot.accentColor, isCurrent);
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    applySelection(slot, opt, dialog);
-                }
-            });
-            listBox.addView(row);
-        }
-
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-            dialog.getWindow().setLayout(dp(640), ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-    }
-
-    private boolean isTargetBound(KeyStore.TargetOption opt, KeyStore.BoundInfo current) {
-        if (current == null || current.intentUri == null || current.intentUri.isEmpty()) return false;
-        if (current.intentUri.equals(opt.intentUri)) return true;
-        if (!opt.isPreset && opt.packageName != null && opt.packageName.equals(current.packageName)) {
-            for (KeyStore.TargetOption p : cachedPresets) {
-                if (current.intentUri.equals(p.intentUri)) return false;
-            }
-            return true;
-        }
-        return false;
-    }
-
-    private View makePickerRow(String title, String subtitle, Drawable icon, int focusColor, boolean isCurrent) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(14), dp(10));
-        row.setFocusable(true);
-        row.setClickable(true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
-        row.setLayoutParams(lp);
-
-        GradientDrawable normal = new GradientDrawable();
-        normal.setColor(isCurrent ? 0xFF102030 : 0xFF0B101B);
-        normal.setCornerRadius(dp(11));
-        normal.setStroke(dp(1), isCurrent ? focusColor : 0xFF1F2A3C);
-
-        GradientDrawable focused = new GradientDrawable();
-        focused.setColor(0xFF1E293D);
-        focused.setCornerRadius(dp(11));
-        focused.setStroke(dp(2), focusColor);
-
-        StateListDrawable sld = new StateListDrawable();
-        sld.addState(new int[]{android.R.attr.state_focused}, focused);
-        sld.addState(new int[]{android.R.attr.state_pressed}, focused);
-        sld.addState(new int[]{}, normal);
-        row.setBackground(sld);
-
-        if (icon != null) {
-            ImageView iv = new ImageView(this);
-            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(34), dp(34));
-            ivLp.rightMargin = dp(12);
-            iv.setLayoutParams(ivLp);
-            iv.setImageDrawable(icon);
-            row.addView(iv);
-        }
-
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView t1 = new TextView(this);
-        t1.setText(title);
-        t1.setTextColor(0xFFF0F6FC);
-        t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        t1.setSingleLine(true);
-        t1.setEllipsize(TextUtils.TruncateAt.END);
-        col.addView(t1);
-
-        TextView t2 = new TextView(this);
-        t2.setText(subtitle);
-        t2.setTextColor(0xFF8B99AE);
-        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        t2.setSingleLine(true);
-        t2.setEllipsize(TextUtils.TruncateAt.END);
-        col.addView(t2);
-
-        row.addView(col);
-
-        if (isCurrent) {
-            TextView tag = new TextView(this);
-            tag.setText("当前绑定");
-            tag.setTextColor(focusColor);
-            tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            tag.setTypeface(Typeface.DEFAULT_BOLD);
-            tag.setPadding(dp(9), dp(4), dp(9), dp(4));
-            GradientDrawable tagBg = new GradientDrawable();
-            tagBg.setCornerRadius(dp(9));
-            tagBg.setColor((focusColor & 0x00FFFFFF) | 0x2A000000);
-            tagBg.setStroke(dp(1), focusColor);
-            tag.setBackground(tagBg);
-            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tagLp.leftMargin = dp(10);
-            tag.setLayoutParams(tagLp);
-            row.addView(tag);
-        }
-        return row;
-    }
-
-    private void applySelection(KeyStore.KeySlot slot, KeyStore.TargetOption opt, AlertDialog dialog) {
-        if (!KeyStore.hasWriteSecureSettings(this)) {
-            Toast.makeText(this, "缺少 WRITE_SECURE_SETTINGS 权限，请通过 ADB 授权", Toast.LENGTH_LONG).show();
-            return;
-        }
-        boolean ok = KeyStore.writeBound(this, slot, opt);
-        dialog.dismiss();
-        if (ok) {
-            Toast.makeText(this, "已更新：" + slot.title + " → " + opt.label, Toast.LENGTH_SHORT).show();
-            renderSlotList();
-        } else {
-            Toast.makeText(this, "写入失败", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void updateWirelessAdbBtn() {
+    void updateWirelessAdbBtn() {
         if (wirelessAdbBtn == null) return;
-        boolean on = KeyStore.isWirelessAdbEnabled(this);
-        boolean autoBoot = KeyStore.isAutoWirelessAdbOnBoot(this);
+        boolean on = DeviceSettings.isWirelessAdbEnabled(this);
+        boolean autoBoot = DeviceSettings.isAutoWirelessAdbOnBoot(this);
         if (on && autoBoot) {
             wirelessAdbBtn.setText("无线调试: 开机常开");
             wirelessAdbBtn.setTextColor(0xFF5CE086);
@@ -632,207 +414,6 @@ public class MainActivity extends Activity {
         } else {
             wirelessAdbBtn.setText(autoBoot ? "无线调试: 待开机自启" : "无线调试: 已关闭");
             wirelessAdbBtn.setTextColor(0xFFE6EDF3);
-        }
-    }
-
-    private void openWirelessAdbDialog() {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable dlgBg = new GradientDrawable();
-        dlgBg.setColor(0xFF111827);
-        dlgBg.setCornerRadius(dp(18));
-        dlgBg.setStroke(dp(1), 0xFF2B384F);
-        container.setBackground(dlgBg);
-        container.setPadding(dp(26), dp(22), dp(26), dp(22));
-
-        TextView head = new TextView(this);
-        head.setText("无线调试设置");
-        head.setTextColor(0xFFFFFFFF);
-        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        head.setTypeface(Typeface.DEFAULT_BOLD);
-        container.addView(head);
-
-        final boolean currentlyOn = KeyStore.isWirelessAdbEnabled(this);
-        final boolean autoBoot = KeyStore.isAutoWirelessAdbOnBoot(this);
-
-        TextView sub = new TextView(this);
-        sub.setText("当前状态：" + (currentlyOn ? "已开启" : "已关闭") + "  ·  开机自启：" + (autoBoot ? "已开启" : "已关闭"));
-        sub.setTextColor(0xFF8B99AE);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        sub.setPadding(0, dp(4), 0, dp(12));
-        container.addView(sub);
-
-        final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
-                .setView(container)
-                .create();
-        activeDialog = dialog;
-        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface d) {
-                if (activeDialog == dialog) activeDialog = null;
-            }
-        });
-
-        View toggleNowRow = makePickerRow(
-                currentlyOn ? "关闭无线调试" : "立即开启无线调试",
-                currentlyOn ? "关闭后将断开当前 ADB 连接" : "立即启用 ADB 无线调试端口",
-                null,
-                currentlyOn ? 0xFFFF6B6B : 0xFF3FD070,
-                currentlyOn);
-        toggleNowRow.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-                toggleWirelessAdb();
-            }
-        });
-        container.addView(toggleNowRow);
-
-        View bootRow = makePickerRow(
-                autoBoot ? "开机自动保持无线调试：已开启" : "开机自动保持无线调试：已关闭",
-                "电视重启联网后自动恢复无线调试，执行完即退出零后台",
-                null,
-                0xFF4DA3FF,
-                autoBoot);
-        bootRow.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                boolean next = !autoBoot;
-                KeyStore.setAutoWirelessAdbOnBoot(MainActivity.this, next);
-                dialog.dismiss();
-                updateWirelessAdbBtn();
-                Toast.makeText(MainActivity.this,
-                        next ? "已开启：每次开机自动恢复无线调试" : "已关闭开机自动开启无线调试",
-                        Toast.LENGTH_SHORT).show();
-            }
-        });
-        container.addView(bootRow);
-
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-            dialog.getWindow().setLayout(dp(580), ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-    }
-
-    private void toggleWirelessAdb() {
-        if (!KeyStore.hasWriteSecureSettings(this)) {
-            Toast.makeText(this, "缺少 WRITE_SECURE_SETTINGS 权限", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        boolean currentlyOn = KeyStore.isWirelessAdbEnabled(this);
-        if (!currentlyOn) {
-            if (KeyStore.setWirelessAdbEnabled(this, true)) {
-                Toast.makeText(this, "无线调试已开启", Toast.LENGTH_SHORT).show();
-                updateWirelessAdbBtn();
-            } else {
-                Toast.makeText(this, "切换失败", Toast.LENGTH_SHORT).show();
-            }
-            return;
-        }
-        AlertDialog confirm = new AlertDialog.Builder(this)
-                .setTitle("确认关闭无线调试？")
-                .setMessage("关闭后将断开当前 ADB 连接，后续如需再连需在本机或电视设置里重新开启。")
-                .setPositiveButton("确认关闭", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        if (KeyStore.setWirelessAdbEnabled(MainActivity.this, false)) {
-                            Toast.makeText(MainActivity.this, "无线调试已关闭", Toast.LENGTH_SHORT).show();
-                            updateWirelessAdbBtn();
-                        }
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .create();
-        activeDialog = confirm;
-        confirm.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface d) {
-                if (activeDialog == confirm) activeDialog = null;
-            }
-        });
-        confirm.show();
-    }
-
-    private void openBackupDialog() {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable dlgBg = new GradientDrawable();
-        dlgBg.setColor(0xFF111827);
-        dlgBg.setCornerRadius(dp(18));
-        dlgBg.setStroke(dp(1), 0xFF2B384F);
-        container.setBackground(dlgBg);
-        container.setPadding(dp(26), dp(22), dp(26), dp(22));
-
-        TextView head = new TextView(this);
-        head.setText("备份管理");
-        head.setTextColor(0xFFFFFFFF);
-        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        head.setTypeface(Typeface.DEFAULT_BOLD);
-        container.addView(head);
-
-        long ts = KeyStore.getBackupTimestamp(this);
-        String tsText = ts > 0
-                ? ("上次保存：" + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(ts)))
-                : (KeyStore.hasBackup(this) ? "已有初始默认备份" : "暂无备份快照");
-        TextView sub = new TextView(this);
-        sub.setText(tsText);
-        sub.setTextColor(0xFF8B99AE);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        sub.setPadding(0, dp(4), 0, dp(12));
-        container.addView(sub);
-
-        final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
-                .setView(container)
-                .create();
-        activeDialog = dialog;
-        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface d) {
-                if (activeDialog == dialog) activeDialog = null;
-            }
-        });
-
-        View saveRow = makePickerRow("💾 保存当前配置为备份", "将当前 5 颗按键绑定更新为备份快照", null, 0xFF3FD070, false);
-        saveRow.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                KeyStore.saveCurrentAsBackup(MainActivity.this);
-                dialog.dismiss();
-                Toast.makeText(MainActivity.this, "已保存当前 5 键配置为备份", Toast.LENGTH_SHORT).show();
-            }
-        });
-        container.addView(saveRow);
-
-        if (KeyStore.hasBackup(this)) {
-            View restoreRow = makePickerRow("↺ 恢复已保存的备份", "回滚至上次保存的快捷键配置", null, 0xFF4DA3FF, false);
-            restoreRow.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    dialog.dismiss();
-                    confirmRestore();
-                }
-            });
-            container.addView(restoreRow);
-        }
-
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-            dialog.getWindow().setLayout(dp(560), ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-    }
-
-    private void confirmRestore() {
-        if (!KeyStore.hasWriteSecureSettings(this)) {
-            Toast.makeText(this, "缺少 WRITE_SECURE_SETTINGS 权限", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (KeyStore.restoreBackup(this)) {
-            Toast.makeText(this, "已恢复为保存的快捷键配置", Toast.LENGTH_SHORT).show();
-            renderSlotList();
-        } else {
-            Toast.makeText(this, "没有找到可恢复的备份", Toast.LENGTH_SHORT).show();
         }
     }
 }

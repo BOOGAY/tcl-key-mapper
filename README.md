@@ -1,6 +1,6 @@
 # TCL 快捷按键设置 (tcl-key-mapper)
 
-一款专为 **TCL 灵控系统（Android 14 / Q10L 金属背光遥控器）** 打造的极简原生快捷键自定义工具（APK 仅 ~32 KB）。
+一款专为 **TCL 灵控系统（Android 14 / Q10L 金属背光遥控器）** 打造的轻量原生快捷键自定义工具。
 
 直接读写 TCL 系统框架原生的 `Settings.Global` 快捷键配置，**免 Root、免无障碍、脱离小T、改完退出即零后台常驻**。
 
@@ -31,7 +31,33 @@ adb shell pm grant com.tclkey.mapper android.permission.WRITE_SECURE_SETTINGS
 
 3. 打开电视上的 **「快捷按键设置」**，确认右上角显示 **「● 已授权」** 即可用遥控器自由修改。
 
+## 开发与验证
+
+源码为 3.0.0-rc1。仓库 `dist/` 仍保留 2.7.0 发布包。构建输出只写入 `build/`。
+
+准备 Python 3.9+、JDK 17 和 Android SDK Platform 34、Build Tools 34.0.0。
+将 `JAVA_HOME` 和 `ANDROID_HOME` 分别设为 JDK 与 SDK 的安装目录。
+
+```sh
+python build.py test
+python build.py apk
+python build.py unsigned
+```
+
+- `test` 是 JVM 测试，首次运行从 Maven Central 下载并校验 Android JSON 测试依赖，不需要电视或 Android SDK。
+- `apk` 生成并验签 `build/tcl-key-mapper-test.apk`，使用本地测试证书。不能用它覆盖签名不同的正式版。请勿为测试卸载正在使用的版本，以免丢失备份。
+- `unsigned` 输出对齐的未签名 APK。发布时须使用原发布证书另行签名。
+
+修改按键时从 `KeySlot` 开始。绑定读写和备份由 `BindingStore` 适配 Android，`KeyConfiguration` 管理快照、校验和回滚。
+在电视上回归时，检查五键高亮、菜单试启、空键备份后重新绑定再恢复，以及拒绝授权时的提示。
+
 ## 版本记录
+
+### 3.0.0-rc1（开发分支）
+
+- 恢复时先确认，备份中未绑定的快捷键恢复为空。保留其他应用后来添加的键码。
+- 绑定和恢复逐项读回，失败时逆序尝试回滚，部分回滚失败会明确提示。
+- 按键列表和遥控器高亮共享同一套按键定义。保留旧版备份及无线调试偏好。
 
 ### v2.7.0
 - 新增 **开机自动保持无线调试常开**（`BootAdbReceiver`）：电视每次重启并联网后自动将 `adb_wifi_enabled` 置为开启，执行完立刻退出，依然保持零后台常驻
