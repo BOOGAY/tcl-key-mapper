@@ -7,6 +7,23 @@ import java.util.Map;
 final class WirelessSetting {
     static final String WIFI = "adb_wifi_enabled";
 
+    enum Status { OFF, ON, MASTER_OFF, MASTER_UNKNOWN, UNAVAILABLE }
+
+    static Status status(KeyConfiguration.Settings settings, String master) {
+        Boolean wifi = state(settings.get(WIFI));
+        if (wifi == null) return Status.UNAVAILABLE;
+        if (!wifi) return Status.OFF;
+        // Keep the off action available even if only the wireless flag is readable.
+        String raw;
+        try {
+            raw = settings.get(master);
+        } catch (RuntimeException unreadable) {
+            return Status.MASTER_UNKNOWN;
+        }
+        if ("1".equals(raw)) return Status.ON;
+        return "0".equals(raw) ? Status.MASTER_OFF : Status.MASTER_UNKNOWN;
+    }
+
     static Boolean state(String raw) {
         if (raw == null || "0".equals(raw)) return false;
         if ("1".equals(raw)) return true;
@@ -19,7 +36,11 @@ final class WirelessSetting {
         String raw = settings.get(WIFI);
         Boolean current = state(raw);
         if (current == null) return KeyConfiguration.Result.FAILED;
-        if (current == enabled) return KeyConfiguration.Result.OK;
+        // A retained wireless flag does not mean the master switch is enabled.
+        // Do not override an independently disabled master during boot.
+        if (current && enabled) return "1".equals(settings.get(master))
+                ? KeyConfiguration.Result.OK : KeyConfiguration.Result.FAILED;
+        if (!current && !enabled) return KeyConfiguration.Result.OK;
         if (enabled) {
             String before = settings.get(master);
             if (state(before) == null) return KeyConfiguration.Result.FAILED;

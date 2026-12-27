@@ -400,16 +400,20 @@ final class MapperDialogs {
         head.setTypeface(Typeface.DEFAULT_BOLD);
         container.addView(head);
 
-        final Boolean currentlyOn = DeviceSettings.isWirelessAdbEnabled(host);
+        final WirelessSetting.Status status = DeviceSettings.wirelessStatus(host);
         final Boolean autoBoot = DeviceSettings.isAutoWirelessAdbOnBoot(host);
-        if (currentlyOn == null || autoBoot == null) {
+        if (status == WirelessSetting.Status.UNAVAILABLE || autoBoot == null) {
             host.updateWirelessAdbBtn();
             Toast.makeText(host, "无线调试状态无法读取，请检查系统设置", Toast.LENGTH_LONG).show();
             return;
         }
 
+        final boolean currentlyOn = status != WirelessSetting.Status.OFF;
+        String description = currentlyOn ? "已开启" : "已关闭";
+        if (status == WirelessSetting.Status.MASTER_OFF) description = "无线开关已开，调试总开关已关闭";
+        if (status == WirelessSetting.Status.MASTER_UNKNOWN) description = "无线开关已开，调试总开关无法读取";
         TextView sub = new TextView(host);
-        sub.setText("当前状态：" + (currentlyOn ? "已开启" : "已关闭") + "  ·  开机自启：" + (autoBoot ? "已开启" : "已关闭"));
+        sub.setText("当前状态：" + description + "  ·  开机自启：" + (autoBoot ? "已开启" : "已关闭"));
         sub.setTextColor(0xFF8B99AE);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         sub.setPadding(0, dp(4), 0, dp(12));
@@ -427,7 +431,7 @@ final class MapperDialogs {
             @Override
             public void onClick(View v) {
                 dialog.dismiss();
-                toggleWirelessAdb(currentlyOn);
+                toggleWirelessAdb(status);
             }
         });
         container.addView(toggleNowRow);
@@ -456,24 +460,33 @@ final class MapperDialogs {
         show(dialog, 580);
     }
 
-    private void toggleWirelessAdb(boolean displayedOn) {
+    private boolean wirelessUnchanged(WirelessSetting.Status displayed) {
+        if (displayed == DeviceSettings.wirelessStatus(host)) return true;
+        host.updateWirelessAdbBtn();
+        Toast.makeText(host, "无线调试状态已变更或无法读取，请重新确认", Toast.LENGTH_LONG).show();
+        return false;
+    }
+
+    void reportWirelessChange(KeyConfiguration.Result result, boolean enabled) {
+        host.updateWirelessAdbBtn();
+        if (result == KeyConfiguration.Result.OK) {
+            Toast.makeText(host, enabled ? "无线调试已开启" : "无线调试已关闭", Toast.LENGTH_SHORT).show();
+        } else if (result == KeyConfiguration.Result.ROLLBACK_INCOMPLETE) {
+            Toast.makeText(host, "未能完整恢复原设置，请检查调试总开关和无线调试", Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(host, enabled ? "未能确认开启，请检查授权和系统调试设置" :
+                    "未能确认关闭，请检查授权和系统调试设置", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void toggleWirelessAdb(WirelessSetting.Status displayed) {
         if (!DeviceSettings.hasWriteSecureSettings(host)) {
             Toast.makeText(host, "缺少 WRITE_SECURE_SETTINGS 权限", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (!Boolean.valueOf(displayedOn).equals(DeviceSettings.isWirelessAdbEnabled(host))) {
-            host.updateWirelessAdbBtn();
-            Toast.makeText(host, "无线调试状态已变更或无法读取，请重新确认", Toast.LENGTH_LONG).show();
-            return;
-        }
-        if (!displayedOn) {
-            if (DeviceSettings.setWirelessAdbEnabled(host, true)) {
-                Toast.makeText(host, "无线调试已开启", Toast.LENGTH_SHORT).show();
-                host.updateWirelessAdbBtn();
-            } else {
-                host.updateWirelessAdbBtn();
-                Toast.makeText(host, "未能确认切换成功，请检查系统调试设置", Toast.LENGTH_LONG).show();
-            }
+        if (!wirelessUnchanged(displayed)) return;
+        if (displayed == WirelessSetting.Status.OFF) {
+            reportWirelessChange(DeviceSettings.setWirelessAdbEnabled(host, true), true);
             return;
         }
         AlertDialog confirm = new AlertDialog.Builder(host)
@@ -482,13 +495,8 @@ final class MapperDialogs {
                 .setPositiveButton("确认关闭", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
-                        if (DeviceSettings.setWirelessAdbEnabled(host, false)) {
-                            Toast.makeText(host, "无线调试已关闭", Toast.LENGTH_SHORT).show();
-                            host.updateWirelessAdbBtn();
-                        } else {
-                            host.updateWirelessAdbBtn();
-                            Toast.makeText(host, "未能确认关闭，请检查授权和系统调试设置", Toast.LENGTH_LONG).show();
-                        }
+                        if (!wirelessUnchanged(displayed)) return;
+                        reportWirelessChange(DeviceSettings.setWirelessAdbEnabled(host, false), false);
                     }
                 })
                 .setNegativeButton("取消", null)

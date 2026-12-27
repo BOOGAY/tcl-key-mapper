@@ -196,6 +196,7 @@ public class PickerTest {
             View button = find(host.getWindow().getDecorView(), "无线调试: 待开机自启");
             assertTrue(button.requestFocusFromTouch());
             Settings.Global.putString(host.getContentResolver(), WirelessSetting.WIFI, "1");
+            Settings.Global.putString(host.getContentResolver(), Settings.Global.ADB_ENABLED, "1");
             activity.recreate();
             shadowOf(Looper.getMainLooper()).idle();
             assertTrue(find(activity.get().getWindow().getDecorView(), "无线调试: 开机常开").hasFocus());

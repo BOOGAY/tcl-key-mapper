@@ -30,6 +30,21 @@ public final class WirelessSettingTest {
         };
         assert change(other, MASTER, true) == Result.ROLLBACK_INCOMPLETE;
         assert "other".equals(other.get(MASTER));
+        Fake stuck = new Fake();
+        stuck.values.put(MASTER, "0");
+        stuck.values.put(WIFI, "0");
+        stuck.deny = 2;
+        stuck.refuseRollback = 3;
+        assert change(stuck, MASTER, true) == Result.ROLLBACK_INCOMPLETE;
+        assert "1".equals(stuck.get(MASTER)) && "0".equals(stuck.get(WIFI));
+        Fake partial = new Fake();
+        partial.values.put(WIFI, "1");
+        for (String master : new String[] { "0", "unexpected", null }) {
+            partial.values.put(MASTER, master);
+            assert change(partial, MASTER, true) == Result.FAILED && partial.writes == 0;
+        }
+        partial.values.put(MASTER, "1");
+        assert change(partial, MASTER, true) == Result.OK && partial.writes == 0;
         Fake tv = new Fake();
         tv.values.put(WIFI, "unexpected");
         assert change(tv, MASTER, true) == Result.FAILED && tv.writes == 0;

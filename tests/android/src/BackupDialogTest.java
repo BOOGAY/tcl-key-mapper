@@ -112,6 +112,44 @@ public class BackupDialogTest {
         return menu;
     }
 
+    @Test public void wirelessFlagAloneDoesNotClaimBothSwitchesAreOn() {
+        put(WirelessSetting.WIFI, "1");
+        put(Settings.Global.ADB_ENABLED, "0");
+        host.updateWirelessAdbBtn();
+        assertNotNull(find(host.getWindow().getDecorView(), "无线调试: 总开关关闭"));
+        assertFalse(DeviceSettings.restoreWirelessSetting(host));
+        assertEquals("0", Settings.Global.getString(resolver, Settings.Global.ADB_ENABLED));
+        View menu = wirelessMenu().getWindow().getDecorView();
+        assertNotNull(find(menu, "调试总开关已关闭"));
+        click(menu, "关闭无线调试");
+        accept(ShadowAlertDialog.getLatestAlertDialog());
+        assertEquals("0", Settings.Global.getString(resolver, WirelessSetting.WIFI));
+        assertEquals("0", Settings.Global.getString(resolver, Settings.Global.ADB_ENABLED));
+    }
+
+    @Test public void changedWirelessStateCancelsStaleConfirmation() {
+        put(WirelessSetting.WIFI, "1");
+        put(Settings.Global.ADB_ENABLED, "1");
+        click(wirelessMenu().getWindow().getDecorView(), "关闭无线调试");
+        put(Settings.Global.ADB_ENABLED, "0");
+        accept(ShadowAlertDialog.getLatestAlertDialog());
+        assertEquals("1", Settings.Global.getString(resolver, WirelessSetting.WIFI));
+        assertTrue(ShadowToast.getTextOfLatestToast().contains("已变更"));
+    }
+
+    @Test public void ambiguousMasterStillAllowsDisableAndRollbackFailureNamesBothSettings() {
+        put(WirelessSetting.WIFI, "1");
+        put(Settings.Global.ADB_ENABLED, "unknown");
+        View menu = wirelessMenu().getWindow().getDecorView();
+        assertNotNull(find(menu, "调试总开关无法读取"));
+        click(menu, "关闭无线调试");
+        accept(ShadowAlertDialog.getLatestAlertDialog());
+        assertEquals("0", Settings.Global.getString(resolver, WirelessSetting.WIFI));
+        assertEquals("unknown", Settings.Global.getString(resolver, Settings.Global.ADB_ENABLED));
+        new MapperDialogs(host).reportWirelessChange(KeyConfiguration.Result.ROLLBACK_INCOMPLETE, true);
+        assertTrue(ShadowToast.getTextOfLatestToast().contains("调试总开关和无线调试"));
+    }
+
     @Test public void repeatedWirelessShortcutCannotOrphanAMenuOrConfirmation() {
         put(WirelessSetting.WIFI, "1");
         AlertDialog menu = wirelessMenu();

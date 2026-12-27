@@ -40,15 +40,15 @@ final class DeviceSettings {
         }
     }
 
-    static Boolean isWirelessAdbEnabled(Context ctx) {
+    static WirelessSetting.Status wirelessStatus(Context ctx) {
         try {
-            return WirelessSetting.state(Settings.Global.getString(ctx.getContentResolver(), WirelessSetting.WIFI));
+            return WirelessSetting.status(BindingStore.system(ctx), Settings.Global.ADB_ENABLED);
         } catch (RuntimeException unavailable) {
-            return null;
+            return WirelessSetting.Status.UNAVAILABLE;
         }
     }
 
-    static boolean setWirelessAdbEnabled(Context ctx, boolean enabled) {
+    static KeyConfiguration.Result setWirelessAdbEnabled(Context ctx, boolean enabled) {
         synchronized (BOOT) {
             BOOT.cancel();
             return changeWirelessSetting(ctx, enabled);
@@ -56,16 +56,15 @@ final class DeviceSettings {
     }
 
     static boolean restoreWirelessSetting(Context ctx) {
-        return bootAllowed(ctx) && changeWirelessSetting(ctx, true);
+        return bootAllowed(ctx) && changeWirelessSetting(ctx, true) == KeyConfiguration.Result.OK;
     }
 
-    private static boolean changeWirelessSetting(Context ctx, boolean enabled) {
-        if (!hasWriteSecureSettings(ctx)) return false;
+    private static KeyConfiguration.Result changeWirelessSetting(Context ctx, boolean enabled) {
+        if (!hasWriteSecureSettings(ctx)) return KeyConfiguration.Result.FAILED;
         try {
-            return WirelessSetting.change(BindingStore.system(ctx), Settings.Global.ADB_ENABLED, enabled)
-                    == KeyConfiguration.Result.OK;
+            return WirelessSetting.change(BindingStore.system(ctx), Settings.Global.ADB_ENABLED, enabled);
         } catch (Exception e) {
-            return false;
+            return KeyConfiguration.Result.FAILED;
         }
     }
 

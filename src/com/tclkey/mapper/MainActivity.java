@@ -473,15 +473,19 @@ public class MainActivity extends Activity {
 
     void updateWirelessAdbBtn() {
         if (wirelessAdbBtn == null) return;
-        Boolean on = DeviceSettings.isWirelessAdbEnabled(this);
+        WirelessSetting.Status status = DeviceSettings.wirelessStatus(this);
         Boolean autoBoot = DeviceSettings.isAutoWirelessAdbOnBoot(this);
-        if (on == null || autoBoot == null) {
+        if (status == WirelessSetting.Status.UNAVAILABLE || autoBoot == null) {
             wirelessAdbBtn.setText("无线调试: 无法读取");
             wirelessAdbBtn.setTextColor(0xFFFFC56E);
-        } else if (on && autoBoot) {
+        } else if (status == WirelessSetting.Status.MASTER_OFF || status == WirelessSetting.Status.MASTER_UNKNOWN) {
+            wirelessAdbBtn.setText(status == WirelessSetting.Status.MASTER_OFF
+                    ? "无线调试: 总开关关闭" : "无线调试: 总开关未知");
+            wirelessAdbBtn.setTextColor(0xFFFFC56E);
+        } else if (status == WirelessSetting.Status.ON && autoBoot) {
             wirelessAdbBtn.setText("无线调试: 开机常开");
             wirelessAdbBtn.setTextColor(0xFF5CE086);
-        } else if (on) {
+        } else if (status == WirelessSetting.Status.ON) {
             wirelessAdbBtn.setText("无线调试: 已开启");
             wirelessAdbBtn.setTextColor(0xFF5CE086);
         } else {
