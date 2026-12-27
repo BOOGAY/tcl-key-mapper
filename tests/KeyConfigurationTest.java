@@ -71,6 +71,16 @@ public final class KeyConfigurationTest {
             assert expected.getCause() instanceof org.json.JSONException;
         }
 
+        for (String damaged : new String[]{"\0", "[123]\0[4171]", " \0 "}) {
+            Fake invalid = new Fake();
+            invalid.values.put(LIST, damaged);
+            assert bind(invalid, KeySlot.BILI, "new") == Result.FAILED;
+            assert restore(invalid, saved::get) == Result.FAILED;
+            invalid.values.put(LIST, "[4171,123]");
+            assert restore(invalid, key -> LIST.equals(key) ? damaged : null) == Result.FAILED;
+            assert invalid.writes == 0;
+        }
+
         Fake concurrent = new Fake() {
             @Override public boolean put(String key, String value) {
                 if (APP.equals(key) && value != null) values.put(LIST, "[123]");

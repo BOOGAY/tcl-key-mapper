@@ -56,6 +56,15 @@ public final class BackupFileTest {
             Files.delete(marker); // Process exited after renaming, before marking.
             assert upgraded.read().timestamp == first.timestamp;
             assert Files.isRegularFile(marker);
+            Files.delete(marker);
+            Files.createDirectory(marker); // A marker collision must not hide a valid v2.
+            assert store.save(keys::get);
+            assert upgraded.read().timestamp != 123L;
+            assert store.ensure(keys::get);
+            Files.delete(file);
+            assert !upgraded.ensure(keys::get) : "must not expose stale v1";
+            assert !Files.exists(file);
+            Files.write(file, original);
             Files.delete(marker); // A damaged snapshot from a pre-marker build.
             Files.write(file, new byte[]{'{'});
             assert !upgraded.ensure(keys::get);

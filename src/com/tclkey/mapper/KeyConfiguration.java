@@ -117,7 +117,10 @@ final class KeyConfiguration {
     }
 
     private static JSONArray parseList(String raw) throws JSONException {
-        if (raw == null || raw.trim().isEmpty()) return new JSONArray();
+        if (raw == null) return new JSONArray();
+        // A JSON escape in the outer backup can decode to the tokener's EOF sentinel.
+        if (raw.indexOf('\0') >= 0) throw new JSONException("Unexpected NUL in CustomKeyList");
+        if (raw.trim().isEmpty()) return new JSONArray();
         JSONTokener input = new JSONTokener(raw);
         Object parsed = input.nextValue();
         if (!(parsed instanceof JSONArray) || input.nextClean() != 0) {

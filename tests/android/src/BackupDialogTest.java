@@ -230,6 +230,22 @@ public class BackupDialogTest {
         return host.getSharedPreferences(DeviceSettings.BACKUP_PREFS, Context.MODE_PRIVATE);
     }
 
+    @Test public void escapedNulCannotHidePartOfTheKeyListInAStoredBackup() throws Exception {
+        org.json.JSONObject data = new org.json.JSONObject(new String(Files.readAllBytes(file),
+                java.nio.charset.StandardCharsets.UTF_8));
+        data.getJSONObject("bindings").put(KeyConfiguration.LIST, "[123]\0[4171]");
+        byte[] damaged = data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Files.write(file, damaged);
+        Map<String, String> before = keys();
+        assertFalse(BindingStore.ensureInitialBackup(host));
+        click(host.getWindow().getDecorView(), "备份管理");
+        View menu = ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+        assertNotNull(find(menu, "无法读取"));
+        assertNull(find(menu, "恢复已保存的备份"));
+        assertEquals(before, keys());
+        assertArrayEquals(damaged, Files.readAllBytes(file));
+    }
+
     @Test public void brokenV1CanOnlyBeReplacedByExplicitConfirmation() throws Exception {
         SharedPreferences prefs = legacy();
         assertTrue(prefs.edit().putBoolean("has_backup", true)

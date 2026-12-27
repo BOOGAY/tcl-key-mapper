@@ -9,8 +9,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -140,9 +140,9 @@ final class BackupFile {
         try {
             bytes = Files.readAllBytes(path);
         } catch (NoSuchFileException missing) {
-            if (!Files.notExists(initialized)) return new Revision(null, null, true);
+            if (!markerAbsent()) return new Revision(null, null, true);
             Revision revision = new Revision(null, legacy.read(), false);
-            if (!Files.notExists(path) || !Files.notExists(initialized)) {
+            if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS) || !markerAbsent()) {
                 throw new IOException("Backup changed while reading v1");
             }
             return revision;
@@ -152,12 +152,16 @@ final class BackupFile {
         return new Revision(bytes, null, false);
     }
 
-    private void markInitialized() throws IOException {
-        if (Files.isRegularFile(initialized)) return;
+    private boolean markerAbsent() {
+        return Files.notExists(initialized, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private void markInitialized() {
+        // The marker only prevents a stale v1 fallback when v2 disappears.
+        // A readable v2 does not require a writable directory. Retry on the next inspection.
         try {
-            Files.createFile(initialized);
-        } catch (FileAlreadyExistsException collision) {
-            if (!Files.isRegularFile(initialized)) throw collision;
+            if (markerAbsent()) Files.createFile(initialized);
+        } catch (IOException | SecurityException ignored) {
         }
     }
 
@@ -195,7 +199,7 @@ final class BackupFile {
                             || (observed != null && !observed.matches(inspect()))) return KeyConfiguration.Result.CONFLICT;
                     Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                     // Publish the marker only after the first rename. A later read also repairs it.
-                    try { markInitialized(); } catch (IOException | SecurityException ignored) {}
+                    markInitialized();
                 }
                 return KeyConfiguration.Result.OK;
             } finally {
