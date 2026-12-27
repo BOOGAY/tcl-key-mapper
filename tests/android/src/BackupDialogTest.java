@@ -1,0 +1,239 @@
+package com.tclkey.mapper;
+
+import android.app.AlertDialog;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowToast;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = {26, 34}, manifest = Config.NONE, qualifiers = "w960dp-h540dp-land")
+public class BackupDialogTest {
+    private ActivityController<MainActivity> activity;
+    private MainActivity host;
+    private ContentResolver resolver;
+    private Path file;
+
+    @Before public void setUp() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        resolver = RuntimeEnvironment.getApplication().getContentResolver();
+        put(KeySlot.RED.settingKey, "original");
+        put(KeyConfiguration.LIST, "[4171,123]");
+        activity = Robolectric.buildActivity(MainActivity.class).setup();
+        host = activity.get();
+        file = host.getFilesDir().toPath().resolve("tcl-key-backup-v2.json");
+        assertTrue(Files.isRegularFile(file));
+    }
+
+    @After public void close() {
+        if (activity != null) activity.close();
+    }
+
+    private void put(String key, String value) {
+        assertTrue(Settings.Global.putString(resolver, key, value));
+    }
+
+    private Map<String, String> keys() {
+        return KeyConfiguration.snapshot(BindingStore.system(host));
+    }
+
+    private static View find(View view, String text) {
+        if (view instanceof TextView && ((TextView) view).getText().toString().contains(text)) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View row = find(group.getChildAt(i), text);
+                if (row != null) return row;
+            }
+        }
+        return null;
+    }
+
+    private static void click(View root, String label) {
+        View view = find(root, label);
+        assertNotNull(label, view);
+        while (!view.isClickable() && view.getParent() instanceof View) view = (View) view.getParent();
+        assertTrue(label, view.performClick());
+        idle();
+    }
+
+    private static void idle() { shadowOf(Looper.getMainLooper()).idle(); }
+
+    private AlertDialog confirm(boolean save) {
+        click(host.getWindow().getDecorView(), "备份管理");
+        AlertDialog menu = ShadowAlertDialog.getLatestAlertDialog();
+        click(menu.getWindow().getDecorView(), save ? "保存当前配置为备份" : "恢复已保存的备份");
+        AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(menu, confirm);
+        assertTrue(confirm.isShowing());
+        return confirm;
+    }
+
+    private static void accept(AlertDialog dialog) {
+        assertTrue(dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
+        idle();
+    }
+
+    @Test public void saveAndRestoreAllFiveSlotsAndPreserveUnmanagedChanges() {
+        for (KeySlot slot : KeySlot.ALL) put(slot.settingKey, slot == KeySlot.GREEN ? null : slot.title);
+        Map<String, String> saved = keys();
+        accept(confirm(true));
+        for (KeySlot slot : KeySlot.ALL) put(slot.settingKey, "other");
+        put(KeyConfiguration.LIST, "[4176,123]");
+        AlertDialog restore = confirm(false);
+        put(KeyConfiguration.LIST, "[4176,123,456]");
+        put("CustomKey_456", "external");
+        accept(restore);
+        saved.put(KeyConfiguration.LIST, "[123,456,4171]");
+        assertEquals(saved, keys());
+        assertEquals("external", Settings.Global.getString(resolver, "CustomKey_456"));
+    }
+
+    @Test public void restoreDoesNotClobberAnotherWriterDuringConfirmation() {
+        put(KeySlot.RED.settingKey, "before dialog");
+        AlertDialog restore = confirm(false);
+        put(KeySlot.BLUE.settingKey, "external");
+        Map<String, String> latest = keys();
+        accept(restore);
+        assertEquals(latest, keys());
+        assertTrue(ShadowToast.getTextOfLatestToast().toString().contains("重新"));
+    }
+
+    @Test public void restoreRejectsChangedManagedMembershipEvenIfSlotValuesAreStable() {
+        put(KeySlot.RED.settingKey, "before dialog");
+        AlertDialog restore = confirm(false);
+        put(KeyConfiguration.LIST, "[123]");
+        Map<String, String> latest = keys();
+        accept(restore);
+        assertEquals(latest, keys());
+    }
+
+    @Test public void restoreRefusesReplacementWithTheSameTimestamp() throws Exception {
+        put(KeySlot.RED.settingKey, "before dialog");
+        AlertDialog restore = confirm(false);
+        long timestamp = BindingStore.readBackup(host).timestamp;
+        BackupFile.Snapshot different = new BackupFile.Snapshot(timestamp, key -> KeySlot.RED.settingKey.equals(key) ? "later" : null);
+        Files.write(file, different.encode());
+        Map<String, String> latest = keys();
+        accept(restore);
+        assertEquals(latest, keys());
+    }
+
+    @Test public void saveDoesNotOverwriteAfterExternalEdit() throws Exception {
+        byte[] original = Files.readAllBytes(file);
+        put(KeySlot.GREEN.settingKey, "visible");
+        AlertDialog save = confirm(true);
+        put(KeySlot.GREEN.settingKey, null);
+        accept(save);
+        assertArrayEquals(original, Files.readAllBytes(file));
+    }
+
+    @Test public void saveDoesNotReplaceANewerBackup() throws Exception {
+        AlertDialog save = confirm(true);
+        byte[] other = new BackupFile.Snapshot(123, key -> null).encode();
+        Files.write(file, other);
+        accept(save);
+        assertArrayEquals(other, Files.readAllBytes(file));
+    }
+
+    @Test public void conflictKeepsFocusOnBackupManagement() {
+        View footer = find(host.getWindow().getDecorView(), "备份管理");
+        assertTrue(footer.requestFocusFromTouch());
+        AlertDialog restore = confirm(false);
+        put(KeySlot.RED.settingKey, "external");
+        accept(restore);
+        assertTrue(footer.hasFocus());
+    }
+
+    private SharedPreferences legacy() throws Exception {
+        Files.delete(file);
+        Files.delete(file.resolveSibling("tcl-key-backup-v2.initialized"));
+        return host.getSharedPreferences(DeviceSettings.BACKUP_PREFS, Context.MODE_PRIVATE);
+    }
+
+    @Test public void brokenV1CanOnlyBeReplacedByExplicitConfirmation() throws Exception {
+        SharedPreferences prefs = legacy();
+        assertTrue(prefs.edit().putBoolean("has_backup", true)
+                .putString(KeyConfiguration.LIST, "broken").putBoolean("auto_adb_wifi_on_boot", false).commit());
+        assertFalse(BindingStore.ensureInitialBackup(host));
+        click(host.getWindow().getDecorView(), "备份管理");
+        AlertDialog menu = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(menu);
+        View root = menu.getWindow().getDecorView();
+        assertNotNull(find(root, "无法读取"));
+        assertNull(find(root, "恢复已保存的备份"));
+        click(root, "保存当前配置为备份");
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        idle();
+        assertFalse(Files.exists(file));
+        accept(confirm(true));
+        assertEquals("original", BindingStore.readBackup(host).get(KeySlot.RED.settingKey));
+        assertFalse(prefs.getBoolean("auto_adb_wifi_on_boot", true));
+    }
+
+    @Test public void brokenV1TypeChangeWhileConfirmingIsAConflict() throws Exception {
+        SharedPreferences prefs = legacy();
+        assertTrue(prefs.edit().putBoolean("has_backup", true).putString("backup_time", "bad").commit());
+        assertFalse(BindingStore.ensureInitialBackup(host));
+        AlertDialog save = confirm(true);
+        assertTrue(prefs.edit().putString("backup_time", "another bad value").commit());
+        accept(save);
+        assertFalse(Files.exists(file));
+        assertTrue(ShadowToast.getTextOfLatestToast().toString().contains("重新"));
+    }
+
+    @Test public void unrelatedPreferenceDoesNotInvalidateLegacyRestore() throws Exception {
+        SharedPreferences prefs = legacy();
+        assertTrue(prefs.edit().putBoolean("has_backup", true)
+                .putString(KeySlot.RED.settingKey, "legacy").commit());
+        AlertDialog restore = confirm(false);
+        assertTrue(prefs.edit().putBoolean("auto_adb_wifi_on_boot", false).commit());
+        accept(restore);
+        assertEquals("legacy", keys().get(KeySlot.RED.settingKey));
+        assertFalse(prefs.getBoolean("auto_adb_wifi_on_boot", true));
+    }
+
+    @Test public void revokingPermissionWhileConfirmingPreventsRestore() throws Exception {
+        put(KeySlot.BLUE.settingKey, "keep");
+        Map<String, String> before = keys();
+        byte[] backup = Files.readAllBytes(file);
+        AlertDialog restore = confirm(false);
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        accept(restore);
+        assertEquals(before, keys());
+        assertArrayEquals(backup, Files.readAllBytes(file));
+    }
+
+    @Test public void leavingTheActivityCancelsAPendingSave() throws Exception {
+        put(KeySlot.RED.settingKey, "unsaved");
+        byte[] backup = Files.readAllBytes(file);
+        AlertDialog save = confirm(true);
+        activity.pause().stop();
+        idle();
+        assertFalse(save.isShowing());
+        activity.restart().start().resume().visible();
+        idle();
+        assertArrayEquals(backup, Files.readAllBytes(file));
+        assertEquals("unsaved", keys().get(KeySlot.RED.settingKey));
+    }
+}

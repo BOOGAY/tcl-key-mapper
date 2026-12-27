@@ -81,18 +81,18 @@ final class MapperDialogs {
         }
     }
 
-    private void showWriteResult(KeyConfiguration.Result result, String success) {
+    private void showWriteResult(KeyConfiguration.Result result, String success, boolean returnToBackup) {
         String message;
         switch (result) {
             case OK: message = success; break;
-            case CONFLICT: message = "按键已被其他应用修改，请重新选择"; break;
+            case CONFLICT: message = "按键或备份已改变，请重新确认"; break;
             case BACKUP_FAILED: message = "备份不可用，未更改按键。请检查备份管理"; break;
             case ROLLBACK_INCOMPLETE: message = "部分设置未能回滚，请检查当前按键配置"; break;
             default: message = "写入失败，请检查授权和按键设置";
         }
         Toast.makeText(host, message, result == KeyConfiguration.Result.OK ?
                 Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
-        host.renderSlotList();
+        host.renderSlotList(returnToBackup);
     }
 
     void openPickerDialog(final KeySlot slot) {
@@ -355,7 +355,7 @@ final class MapperDialogs {
         }
         KeyConfiguration.Result result = BindingStore.writeBound(host, slot, opt, displayed);
         dialog.dismiss();
-        showWriteResult(result, "已更新：" + slot.title + " → " + opt.label);
+        showWriteResult(result, "已更新：" + slot.title + " → " + opt.label, false);
     }
 
     void openWirelessAdbDialog() {
@@ -472,6 +472,14 @@ final class MapperDialogs {
     }
 
     void openBackupDialog() {
+        if (isShowing()) return;
+        final BindingStore.BackupReview review;
+        try {
+            review = new BindingStore.BackupReview(host);
+        } catch (java.io.IOException | RuntimeException unavailable) {
+            Toast.makeText(host, "无法读取按键或备份，请检查设置后重试", Toast.LENGTH_LONG).show();
+            return;
+        }
         LinearLayout container = new LinearLayout(host);
         container.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable dlgBg = new GradientDrawable();
@@ -491,7 +499,7 @@ final class MapperDialogs {
         BackupFile.Snapshot backup = null;
         String tsText;
         try {
-            backup = BindingStore.readBackup(host);
+            backup = review.snapshot();
             if (backup == null) tsText = "暂无备份快照";
             else if (backup.timestamp == 0) tsText = "已有初始默认备份";
             else tsText = "上次保存：" + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
@@ -519,22 +527,16 @@ final class MapperDialogs {
                     .setTitle("保存当前按键配置？")
                     .setMessage("现有备份将被替换，当前未绑定的按键也会记录为空。")
                     .setNegativeButton("取消", null)
-                    .setPositiveButton("保存", (d, which) -> {
-                        boolean saved = BindingStore.saveCurrentAsBackup(host);
-                        Toast.makeText(host, saved ? "已保存当前按键配置为备份" : "保存失败，原备份未替换",
-                                Toast.LENGTH_LONG).show();
-                    }).create()).show();
+                    .setPositiveButton("保存", (d, which) ->
+                            showWriteResult(review.save(host), "已保存当前按键配置为备份", true)).create()).show();
         });
         container.addView(saveRow);
 
         if (backup != null) {
             View restoreRow = makePickerRow("↺ 恢复已保存的备份", "回滚至上次保存的快捷键配置", null, 0xFF4DA3FF, false);
-            restoreRow.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    dialog.dismiss();
-                    confirmRestore();
-                }
+            restoreRow.setOnClickListener(v -> {
+                dialog.dismiss();
+                confirmRestore(review);
             });
             container.addView(restoreRow);
         }
@@ -542,7 +544,7 @@ final class MapperDialogs {
         show(dialog, 560);
     }
 
-    private void confirmRestore() {
+    private void confirmRestore(BindingStore.BackupReview review) {
         if (!DeviceSettings.hasWriteSecureSettings(host)) {
             Toast.makeText(host, "缺少 WRITE_SECURE_SETTINGS 权限", Toast.LENGTH_SHORT).show();
             return;
@@ -552,7 +554,7 @@ final class MapperDialogs {
                 .setMessage("备份时未绑定的按键也会恢复为空。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("恢复", (d, which) ->
-                        showWriteResult(BindingStore.restoreBackup(host), "已恢复为保存的快捷键配置"))
+                        showWriteResult(review.restore(host), "已恢复为保存的快捷键配置", true))
                 .create()).show();
     }
 }

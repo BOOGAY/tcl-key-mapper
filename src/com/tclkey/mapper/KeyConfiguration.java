@@ -42,14 +42,30 @@ final class KeyConfiguration {
     }
 
     static Result restore(Settings settings, Reader backup) {
+        return restore(settings, backup, null);
+    }
+
+    static Result restore(Settings settings, Reader backup, Map<String, String> expected) {
         try {
             Map<String, String> values = snapshot(backup);
             Map<String, String> current = snapshot(settings);
+            if (expected != null && !sameManagedKeys(expected, current)) return Result.CONFLICT;
             values.put(LIST, mergeList(current.get(LIST), values.get(LIST)));
             return applyChecked(settings, values, current);
         } catch (JSONException | RuntimeException failure) {
             return Result.FAILED;
         }
+    }
+
+    private static boolean sameManagedKeys(Map<String, String> before, Map<String, String> now) throws JSONException {
+        JSONArray previous = parseList(before.get(LIST));
+        JSONArray current = parseList(now.get(LIST));
+        for (KeySlot slot : KeySlot.ALL) {
+            if (!Objects.equals(before.get(slot.settingKey), now.get(slot.settingKey))) return false;
+            String code = Integer.toString(slot.keycode);
+            if (slot.inCustomKeyList && contains(previous, code) != contains(current, code)) return false;
+        }
+        return true;
     }
 
     static Result bind(Settings settings, KeySlot slot, String binding) {

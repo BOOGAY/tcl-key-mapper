@@ -2,14 +2,14 @@ package com.tclkey.mapper;
 
 import android.content.ContentResolver;
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.provider.Settings;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import org.json.JSONException;
+import java.util.Map;
 
 final class BindingStore {
     public static final class BoundInfo {
@@ -39,11 +39,8 @@ final class BindingStore {
     }
 
     private static BackupFile backups(Context context) {
-        return new BackupFile(context.getFilesDir().toPath(), () -> {
-            SharedPreferences v1 = context.getSharedPreferences(DeviceSettings.BACKUP_PREFS, Context.MODE_PRIVATE);
-            if (!v1.getBoolean("has_backup", false)) return null;
-            return new BackupFile.Snapshot(v1.getLong("backup_time", 0L), key -> v1.getString(key, null));
-        });
+        return new BackupFile(context.getFilesDir().toPath(), () ->
+                context.getSharedPreferences(DeviceSettings.BACKUP_PREFS, Context.MODE_PRIVATE).getAll());
     }
 
     static boolean ensureInitialBackup(Context context) {
@@ -63,23 +60,38 @@ final class BindingStore {
         return backups(context).read();
     }
 
-    static boolean saveCurrentAsBackup(Context context) {
-        if (!DeviceSettings.hasWriteSecureSettings(context)) return false;
-        try {
-            return backups(context).save(system(context));
-        } catch (RuntimeException error) {
-            return false;
-        }
-    }
+    static final class BackupReview {
+        private final BackupFile.Revision revision;
+        private final Map<String, String> expected;
 
-    static KeyConfiguration.Result restoreBackup(Context context) {
-        if (!DeviceSettings.hasWriteSecureSettings(context)) return KeyConfiguration.Result.FAILED;
-        try {
-            BackupFile.Snapshot saved = readBackup(context);
-            return saved == null ? KeyConfiguration.Result.BACKUP_FAILED
-                    : KeyConfiguration.restore(system(context), saved);
-        } catch (IOException | JSONException | RuntimeException failure) {
-            return KeyConfiguration.Result.BACKUP_FAILED;
+        BackupReview(Context context) throws IOException {
+            revision = backups(context).inspect();
+            expected = KeyConfiguration.snapshot(system(context));
+        }
+
+        BackupFile.Snapshot snapshot() throws IOException, JSONException {
+            return revision.decode();
+        }
+
+        KeyConfiguration.Result save(Context context) {
+            if (!DeviceSettings.hasWriteSecureSettings(context)) return KeyConfiguration.Result.FAILED;
+            try {
+                return backups(context).saveChecked(system(context), expected, revision);
+            } catch (RuntimeException failure) {
+                return KeyConfiguration.Result.BACKUP_FAILED;
+            }
+        }
+
+        KeyConfiguration.Result restore(Context context) {
+            if (!DeviceSettings.hasWriteSecureSettings(context)) return KeyConfiguration.Result.FAILED;
+            try {
+                if (!revision.matches(backups(context).inspect())) return KeyConfiguration.Result.CONFLICT;
+                BackupFile.Snapshot saved = snapshot();
+                return saved == null ? KeyConfiguration.Result.BACKUP_FAILED
+                        : KeyConfiguration.restore(system(context), saved, expected);
+            } catch (IOException | JSONException | RuntimeException failure) {
+                return KeyConfiguration.Result.BACKUP_FAILED;
+            }
         }
     }
 

@@ -26,6 +26,7 @@ public class MainActivity extends Activity {
     private LinearLayout slotListBox;
     private TextView permBadge;
     private TextView wirelessAdbBtn;
+    private TextView backupBtn;
     private KeySlot lastFocusedSlot = KeySlot.RED;
     private MapperDialogs dialogs;
 
@@ -205,7 +206,7 @@ public class MainActivity extends Activity {
         footer.addView(wirelessAdbBtn);
         updateWirelessAdbBtn();
 
-        TextView backupBtn = makeActionButton("备份管理", 0xFF18202E, 0xFF4DA3FF);
+        backupBtn = makeActionButton("备份管理", 0xFF18202E, 0xFF4DA3FF);
         backupBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -238,6 +239,10 @@ public class MainActivity extends Activity {
     }
 
     void renderSlotList() {
+        renderSlotList(false);
+    }
+
+    void renderSlotList(boolean returnToBackup) {
         slotListBox.removeAllViews();
         PackageManager pm = getPackageManager();
         View toFocus = null;
@@ -259,7 +264,9 @@ public class MainActivity extends Activity {
             }
         }
 
-        if (toFocus != null) {
+        if (returnToBackup) {
+            backupBtn.requestFocusFromTouch();
+        } else if (toFocus != null) {
             toFocus.requestFocus();
         }
     }

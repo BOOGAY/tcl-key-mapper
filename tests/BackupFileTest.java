@@ -21,10 +21,26 @@ public final class BackupFileTest {
         try {
             BackupFile store = new BackupFile(directory, () -> null);
             assert store.read() == null;
-            BackupFile.Snapshot v1 = new BackupFile.Snapshot(123L, keys::get);
+            Map<String, Object> v1 = new HashMap<>(keys);
+            v1.put("has_backup", true);
+            v1.put("backup_time", 123L);
             BackupFile upgraded = new BackupFile(directory, () -> v1);
             assert upgraded.ensure(k -> { throw new AssertionError("must not overwrite v1"); });
             assert upgraded.read().timestamp == 123L && !Files.exists(file);
+            // A v2 may arrive between the v1 existence check and preferences read.
+            int[] legacyReads = {0};
+            BackupFile racing = new BackupFile(directory, () -> {
+                if (++legacyReads[0] == 2) {
+                    assert store.save(key -> red.equals(key) ? "newer" : null);
+                }
+                return v1;
+            });
+            BackupFile.Revision observed = racing.inspect();
+            assert racing.saveChecked(keys::get, KeyConfiguration.snapshot(keys::get), observed) != KeyConfiguration.Result.OK
+                    : "replaced a newer backup during migration";
+            assert "newer".equals(store.read().get(red));
+            Files.delete(file);
+            Files.delete(marker);
             Files.createDirectory(file);
             assert !upgraded.save(keys::get);
             Files.delete(file);
