@@ -2,6 +2,7 @@ package com.tclkey.mapper;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
 import android.provider.Settings;
 
 import org.json.JSONArray;
@@ -17,10 +18,17 @@ final class BindingStore {
         public final String intentUri;
         public final String packageName;
         public final String detail;
+        final TargetCatalog.Preset preset;
         private final KeyConfiguration.SlotReview original;
 
         private BoundInfo(String label, String intentUri, String packageName, String detail,
                           KeyConfiguration.SlotReview original) {
+            this(label, intentUri, packageName, detail, original, null);
+        }
+
+        private BoundInfo(String label, String intentUri, String packageName, String detail,
+                          KeyConfiguration.SlotReview original, TargetCatalog.Preset preset) {
+            this.preset = preset;
             this.label = label;
             this.intentUri = intentUri;
             this.packageName = packageName;
@@ -122,47 +130,17 @@ final class BindingStore {
             if (arr != null && arr.length() > 0) {
                 intentUri = arr.getJSONObject(0).optString("intent", "");
             }
-            String pkg = extractPackageFromIntentUri(intentUri);
-            String detail = buildDetailText(intentUri, pkg);
-            return new BoundInfo(name, intentUri, pkg, detail, reviewed);
+            if (intentUri.isEmpty()) return new BoundInfo(name, "", "", "默认系统行为", reviewed);
+            Intent target = Intent.parseUri(intentUri, 0);
+            String pkg = target.getComponent() != null ? target.getComponent().getPackageName() : target.getPackage();
+            if (pkg == null) pkg = "";
+            TargetCatalog.Preset preset = TargetCatalog.findPreset(target);
+            String detail = preset != null ? preset.detail : "com.tcl.walleve".equals(pkg) ? "小T快捷指令"
+                    : pkg.isEmpty() ? "自定义直启" : pkg;
+            return new BoundInfo(name, intentUri, pkg, detail, reviewed, preset);
         } catch (Exception e) {
             return new BoundInfo("解析异常", "", "", "原始配置无法识别，改键前请确认备份", reviewed);
         }
-    }
-
-    private static String extractPackageFromIntentUri(String uri) {
-        if (uri == null) return "";
-        int idx = uri.indexOf("package=");
-        if (idx >= 0) {
-            int end = uri.indexOf(';', idx + 8);
-            if (end > idx + 8) return uri.substring(idx + 8, end);
-        }
-        idx = uri.indexOf("component=");
-        if (idx >= 0) {
-            int slash = uri.indexOf('/', idx + 10);
-            if (slash > idx + 10) return uri.substring(idx + 10, slash);
-        }
-        return "";
-    }
-
-    private static String buildDetailText(String uri, String pkg) {
-        if (uri == null || uri.isEmpty()) return "默认系统行为";
-        if (uri.contains("HW15")) return "HDMI 1 信号源直切";
-        if (uri.contains("HW16")) return "HDMI 2 信号源直切";
-        if (uri.contains("HW17")) return "HDMI 3 信号源直切";
-        if (uri.contains("HW18")) return "HDMI 4 信号源直切";
-        if (uri.contains("AppsActivity")) return "TCL 灵控我的应用";
-        if (uri.contains("CustomTVSourceWidgetActivity")) return "TCL 信号源选择面板";
-        if (uri.contains("CleaningSpeedingUp") || uri.contains("com.tcl.guard")) return "TCL 电视卫士一键加速";
-        if (uri.contains("AllRecordActivity")) return "TCL 观看历史与收藏";
-        if (uri.contains("TaskManagerActivity")) return "TCL 近期后台任务";
-        if (uri.contains("com.tcl.ui_mediaCenter")) return "TCL 本地媒体中心";
-        if (uri.contains("Catagory=picture")) return "TCL 图像设置浮窗";
-        if (uri.contains("WIFI_SETTINGS")) return "TCL 网络与 Wi-Fi 设置";
-        if (uri.contains("SOUND_SETTINGS")) return "TCL 声音设置";
-        if (uri.contains("android.settings.SETTINGS")) return "TCL 系统设置";
-        if (uri.contains("com.tcl.walleve")) return "小T快捷指令";
-        return pkg.isEmpty() ? "自定义直启" : pkg;
     }
 
     static KeyConfiguration.Result writeBound(Context ctx, KeySlot slot, TargetCatalog.TargetOption opt,

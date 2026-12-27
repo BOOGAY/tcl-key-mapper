@@ -301,9 +301,9 @@ public class PickerTest {
                     } catch (InterruptedException expected) {
                         cancelled.countDown();
                     }
-                    return Collections.nCopies(100, TargetCatalog.buildPresets().get(0));
+                    return new TargetCatalog.AppList(Collections.nCopies(100, TargetCatalog.buildPresets().get(0)), false);
                 }
-                return Collections.singletonList(TargetCatalog.buildPresets().get(1));
+                return new TargetCatalog.AppList(Collections.singletonList(TargetCatalog.buildPresets().get(1)), true);
             });
             dialogs.openPickerDialog(KeySlot.RED);
             assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -317,6 +317,8 @@ public class PickerTest {
             assertFalse(ranOnMain.get());
             assertEquals(0, old.getCount() - old.getHeaderViewsCount());
             assertEquals(1, fresh.getCount() - fresh.getHeaderViewsCount());
+            View header = fresh.getAdapter().getView(fresh.getHeaderViewsCount() - 1, null, fresh);
+            assertNotNull(find(header, "已读取 1 个应用，部分应用未能加载"));
             assertTrue(dialogs.isShowing());
             dialogs.dismiss();
             shadowOf(Looper.getMainLooper()).idle();

@@ -31,7 +31,7 @@ import java.util.concurrent.Future;
 /** Short-lived dialogs share one host. The activity owns focus and the remote view. */
 final class MapperDialogs {
     interface AppSource {
-        List<TargetCatalog.TargetOption> load(Context context);
+        TargetCatalog.AppList load(Context context);
     }
 
     private final MainActivity host;
@@ -225,11 +225,13 @@ final class MapperDialogs {
             Context app = host.getApplicationContext();
             worker.execute(() -> {
                 try {
-                    List<TargetCatalog.TargetOption> result = source.load(app);
+                    TargetCatalog.AppList result = source.load(app);
                     host.runOnUiThread(() -> {
                         if (!active()) return;
-                        options = result;
-                        header.setText("本机已安装应用（" + options.size() + " 个）");
+                        options = result.entries;
+                        if (!result.incomplete) header.setText("本机已安装应用（" + options.size() + " 个）");
+                        else if (options.isEmpty()) header.setText("无法读取本机应用，请关闭后重试");
+                        else header.setText("已读取 " + options.size() + " 个应用，部分应用未能加载");
                         notifyDataSetChanged();
                     });
                 } catch (RuntimeException unavailable) {
@@ -269,12 +271,9 @@ final class MapperDialogs {
     }
 
     private boolean isTargetBound(TargetCatalog.TargetOption opt, BindingStore.BoundInfo current) {
-        if (current == null || !opt.intentUri.equals(current.intentUri)) return false;
-        if (opt.isPreset) return true;
-        for (TargetCatalog.TargetOption preset : cachedPresets) {
-            if (preset.intentUri.equals(current.intentUri)) return false;
-        }
-        return true;
+        if (current == null) return false;
+        if (current.preset != null) return opt.isPreset && opt.intentUri.equals(current.preset.uri);
+        return !opt.isPreset && opt.intentUri.equals(current.intentUri);
     }
 
     private View makePickerRow(String title, String subtitle, Drawable icon, int focusColor, boolean active) {

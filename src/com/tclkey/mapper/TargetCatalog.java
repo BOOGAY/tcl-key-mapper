@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 final class TargetCatalog {
     public static final class TargetOption {
@@ -33,160 +34,119 @@ final class TargetCatalog {
         }
     }
 
-    /** Returns a clean custom icon for built-in presets, or real app icon for installed apps. */
+    // Keep the URI, picker text, bound-row description and artwork together.
+    // Drawables are view-specific, so never reuse a preset's icon across rows.
+    static final class Preset {
+        final String label, subtitle, detail, badge, uri;
+        private final Intent target;
+
+        Preset(String label, String subtitle, String detail, String badge, String uri) {
+            this.label = label;
+            this.subtitle = subtitle;
+            this.detail = detail;
+            this.badge = badge;
+            this.uri = uri;
+            try {
+                this.target = Intent.parseUri(uri, 0);
+            } catch (java.net.URISyntaxException invalid) {
+                throw new IllegalArgumentException("Invalid preset " + label, invalid);
+            }
+        }
+
+        TargetOption option() {
+            return new TargetOption(label, subtitle, uri, target.getPackage(), new PresetBadgeDrawable(badge), true);
+        }
+    }
+
+    private static final Preset[] PRESETS = {
+        new Preset("我的应用", "TCL 灵控应用列表（直启）", "TCL 灵控我的应用", "APPS",
+                "#Intent;action=android.intent.action.MAIN;launchFlags=0x10200000;package=com.tcl.cyberui;component=com.tcl.cyberui/com.tcl.mlauncher.apps.AppsActivity;end"),
+        new Preset("信号源", "打开信号源选择列表", "TCL 信号源选择面板", "SRC",
+                "#Intent;action=com.tcl.cyberui.custom_source;launchFlags=0x10200000;package=com.tcl.cyberui;component=com.tcl.cyberui/com.tcl.mllauncher.mlscene.tvSource.base.CustomTVSourceWidgetActivity;end"),
+        new Preset("一键加速", "TCL 电视卫士内存清理加速", "TCL 电视卫士一键加速", "BOOST",
+                "#Intent;action=com.tcl.guard.intent.action.CleaningSpeedingUp;launchFlags=0x10200000;package=com.tcl.guard;component=com.tcl.guard/.mainmenu.main.activity.MainMenuActivity;end"),
+        new Preset("历史收藏", "打开最近观看历史与收藏", "TCL 观看历史与收藏", "HIST",
+                "#Intent;action=com.tcl.cyberui.second.RECENTS;launchFlags=0x10200000;package=com.tcl.cyberui;component=com.tcl.cyberui/.recents.ui.all.AllRecordActivity;end"),
+        new Preset("近期任务", "打开后台任务管理器", "TCL 近期后台任务", "TASK",
+                "#Intent;action=com.tcl.cyberui.taskmanager.mainpage;launchFlags=0x10200000;package=com.tcl.cyberui;component=com.tcl.cyberui/.taskmanager.view.TaskManagerActivity;end"),
+        new Preset("HDMI1(ARC/eARC)", "直切 HDMI 1 信号源", "HDMI 1 信号源直切", "H1",
+                "content://android.media.tv/passthrough/com.tcl.tvinput%2F.TvPassThroughService%2FHW15#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.tv;component=com.tcl.tv/com.tcl.player.TVActivity;end"),
+        new Preset("HDMI2", "直切 HDMI 2 信号源", "HDMI 2 信号源直切", "H2",
+                "content://android.media.tv/passthrough/com.tcl.tvinput%2F.TvPassThroughService%2FHW16#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.tv;component=com.tcl.tv/com.tcl.player.TVActivity;end"),
+        new Preset("HDMI3", "直切 HDMI 3 信号源", "HDMI 3 信号源直切", "H3",
+                "content://android.media.tv/passthrough/com.tcl.tvinput%2F.TvPassThroughService%2FHW17#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.tv;component=com.tcl.tv/com.tcl.player.TVActivity;end"),
+        new Preset("HDMI4", "直切 HDMI 4 信号源", "HDMI 4 信号源直切", "H4",
+                "content://android.media.tv/passthrough/com.tcl.tvinput%2F.TvPassThroughService%2FHW18#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.tv;component=com.tcl.tv/com.tcl.player.TVActivity;end"),
+        new Preset("媒体中心", "TCL 本地文件与局域网播放器", "TCL 本地媒体中心", "MEDIA",
+                "#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;package=com.tcl.ui_mediaCenter;component=com.tcl.ui_mediaCenter/.main.MainActivity;end"),
+        new Preset("图像设置", "打开 TCL 图像与亮度模式浮窗", "TCL 图像设置浮窗", "PIC",
+                "settings://com.tcl.settings?Type=Settings&Catagory=picture#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.settings;component=com.tcl.settings/.ui.SchemeActivity;end"),
+        new Preset("系统设置", "打开 TCL 系统设置", "TCL 系统设置", "GEAR",
+                "#Intent;action=android.settings.SETTINGS;launchFlags=0x10200000;package=com.tcl.settings;component=com.tcl.settings/.ui.MainActivity;end"),
+        new Preset("网络设置", "打开 Wi-Fi 与有线网络设置", "TCL 网络与 Wi-Fi 设置", "WIFI",
+                "#Intent;action=android.settings.WIFI_SETTINGS;launchFlags=0x10200000;package=com.tcl.settings;component=com.tcl.settings/.ui.MainActivity;end"),
+        new Preset("声音设置", "打开音频与输出设置", "TCL 声音设置", "SOUND",
+                "#Intent;action=android.settings.SOUND_SETTINGS;launchFlags=0x10200000;package=com.tcl.settings;component=com.tcl.settings/.ui.MainActivity;end")
+    };
+
+    static Preset findPreset(Intent target) {
+        // Launch flags and extras can vary. The activity, action, data and
+        // categories must match, including the input port on HDMI shortcuts.
+        for (Preset preset : PRESETS) {
+            if (preset.target.filterEquals(target)) return preset;
+        }
+        return null;
+    }
+
     public static Drawable resolveBoundIcon(PackageManager pm, BindingStore.BoundInfo info) {
         if (info == null) return null;
-        String uri = info.intentUri != null ? info.intentUri : "";
-        if (uri.contains("AppsActivity")) return new PresetBadgeDrawable("APPS");
-        if (uri.contains("CustomTVSourceWidgetActivity")) return new PresetBadgeDrawable("SRC");
-        if (uri.contains("CleaningSpeedingUp") || uri.contains("com.tcl.guard")) return new PresetBadgeDrawable("BOOST");
-        if (uri.contains("AllRecordActivity")) return new PresetBadgeDrawable("HIST");
-        if (uri.contains("TaskManagerActivity")) return new PresetBadgeDrawable("TASK");
-        if (uri.contains("HW15")) return new PresetBadgeDrawable("H1");
-        if (uri.contains("HW16")) return new PresetBadgeDrawable("H2");
-        if (uri.contains("HW17")) return new PresetBadgeDrawable("H3");
-        if (uri.contains("HW18")) return new PresetBadgeDrawable("H4");
-        if (uri.contains("com.tcl.ui_mediaCenter")) return new PresetBadgeDrawable("MEDIA");
-        if (uri.contains("Catagory=picture")) return new PresetBadgeDrawable("PIC");
-        if (uri.contains("WIFI_SETTINGS")) return new PresetBadgeDrawable("WIFI");
-        if (uri.contains("SOUND_SETTINGS")) return new PresetBadgeDrawable("SOUND");
-        if (uri.contains("android.settings.SETTINGS")) return new PresetBadgeDrawable("GEAR");
-        return loadPkgIcon(pm, info.packageName);
+        return info.preset == null ? loadPkgIcon(pm, info.packageName) : new PresetBadgeDrawable(info.preset.badge);
     }
 
     public static List<TargetOption> buildPresets() {
-        List<TargetOption> list = new ArrayList<>();
-        list.add(new TargetOption(
-                "我的应用",
-                "TCL 灵控应用列表（直启）",
-                "#Intent;action=android.intent.action.MAIN;launchFlags=0x10200000;package=com.tcl.cyberui;component=com.tcl.cyberui/com.tcl.mlauncher.apps.AppsActivity;end",
-                "com.tcl.cyberui",
-                new PresetBadgeDrawable("APPS"),
-                true
-        ));
-        list.add(new TargetOption(
-                "信号源",
-                "打开信号源选择列表",
-                "#Intent;action=com.tcl.cyberui.custom_source;launchFlags=0x10200000;package=com.tcl.cyberui;component=com.tcl.cyberui/com.tcl.mllauncher.mlscene.tvSource.base.CustomTVSourceWidgetActivity;end",
-                "com.tcl.cyberui",
-                new PresetBadgeDrawable("SRC"),
-                true
-        ));
-        list.add(new TargetOption(
-                "一键加速",
-                "TCL 电视卫士内存清理加速",
-                "#Intent;action=com.tcl.guard.intent.action.CleaningSpeedingUp;launchFlags=0x10200000;package=com.tcl.guard;component=com.tcl.guard/.mainmenu.main.activity.MainMenuActivity;end",
-                "com.tcl.guard",
-                new PresetBadgeDrawable("BOOST"),
-                true
-        ));
-        list.add(new TargetOption(
-                "历史收藏",
-                "打开最近观看历史与收藏",
-                "#Intent;action=com.tcl.cyberui.second.RECENTS;launchFlags=0x10200000;package=com.tcl.cyberui;component=com.tcl.cyberui/.recents.ui.all.AllRecordActivity;end",
-                "com.tcl.cyberui",
-                new PresetBadgeDrawable("HIST"),
-                true
-        ));
-        list.add(new TargetOption(
-                "近期任务",
-                "打开后台任务管理器",
-                "#Intent;action=com.tcl.cyberui.taskmanager.mainpage;launchFlags=0x10200000;package=com.tcl.cyberui;component=com.tcl.cyberui/.taskmanager.view.TaskManagerActivity;end",
-                "com.tcl.cyberui",
-                new PresetBadgeDrawable("TASK"),
-                true
-        ));
-        list.add(new TargetOption(
-                "HDMI1(ARC/eARC)",
-                "直切 HDMI 1 信号源",
-                "content://android.media.tv/passthrough/com.tcl.tvinput%2F.TvPassThroughService%2FHW15#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.tv;component=com.tcl.tv/com.tcl.player.TVActivity;end",
-                "com.tcl.tv",
-                new PresetBadgeDrawable("H1"),
-                true
-        ));
-        list.add(new TargetOption(
-                "HDMI2",
-                "直切 HDMI 2 信号源",
-                "content://android.media.tv/passthrough/com.tcl.tvinput%2F.TvPassThroughService%2FHW16#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.tv;component=com.tcl.tv/com.tcl.player.TVActivity;end",
-                "com.tcl.tv",
-                new PresetBadgeDrawable("H2"),
-                true
-        ));
-        list.add(new TargetOption(
-                "HDMI3",
-                "直切 HDMI 3 信号源",
-                "content://android.media.tv/passthrough/com.tcl.tvinput%2F.TvPassThroughService%2FHW17#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.tv;component=com.tcl.tv/com.tcl.player.TVActivity;end",
-                "com.tcl.tv",
-                new PresetBadgeDrawable("H3"),
-                true
-        ));
-        list.add(new TargetOption(
-                "HDMI4",
-                "直切 HDMI 4 信号源",
-                "content://android.media.tv/passthrough/com.tcl.tvinput%2F.TvPassThroughService%2FHW18#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.tv;component=com.tcl.tv/com.tcl.player.TVActivity;end",
-                "com.tcl.tv",
-                new PresetBadgeDrawable("H4"),
-                true
-        ));
-        list.add(new TargetOption(
-                "媒体中心",
-                "TCL 本地文件与局域网播放器",
-                "#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;package=com.tcl.ui_mediaCenter;component=com.tcl.ui_mediaCenter/.main.MainActivity;end",
-                "com.tcl.ui_mediaCenter",
-                new PresetBadgeDrawable("MEDIA"),
-                true
-        ));
-        list.add(new TargetOption(
-                "图像设置",
-                "打开 TCL 图像与亮度模式浮窗",
-                "settings://com.tcl.settings?Type=Settings&Catagory=picture#Intent;action=android.intent.action.VIEW;launchFlags=0x10200000;package=com.tcl.settings;component=com.tcl.settings/.ui.SchemeActivity;end",
-                "com.tcl.settings",
-                new PresetBadgeDrawable("PIC"),
-                true
-        ));
-        list.add(new TargetOption(
-                "系统设置",
-                "打开 TCL 系统设置",
-                "#Intent;action=android.settings.SETTINGS;launchFlags=0x10200000;package=com.tcl.settings;component=com.tcl.settings/.ui.MainActivity;end",
-                "com.tcl.settings",
-                new PresetBadgeDrawable("GEAR"),
-                true
-        ));
-        list.add(new TargetOption(
-                "网络设置",
-                "打开 Wi-Fi 与有线网络设置",
-                "#Intent;action=android.settings.WIFI_SETTINGS;launchFlags=0x10200000;package=com.tcl.settings;component=com.tcl.settings/.ui.MainActivity;end",
-                "com.tcl.settings",
-                new PresetBadgeDrawable("WIFI"),
-                true
-        ));
-        list.add(new TargetOption(
-                "声音设置",
-                "打开音频与输出设置",
-                "#Intent;action=android.settings.SOUND_SETTINGS;launchFlags=0x10200000;package=com.tcl.settings;component=com.tcl.settings/.ui.MainActivity;end",
-                "com.tcl.settings",
-                new PresetBadgeDrawable("SOUND"),
-                true
-        ));
-        return list;
+        List<TargetOption> options = new ArrayList<>(PRESETS.length);
+        for (Preset preset : PRESETS) options.add(preset.option());
+        return options;
     }
 
-    public static List<TargetOption> loadInstalledApps(Context ctx) {
+    static final class AppList {
+        final List<TargetOption> entries;
+        final boolean incomplete;
+
+        AppList(List<TargetOption> entries, boolean incomplete) {
+            this.entries = entries;
+            this.incomplete = incomplete;
+        }
+    }
+
+    static AppList loadInstalledApps(Context ctx) {
+        return loadInstalledApps(ctx, intent -> ctx.getPackageManager().queryIntentActivities(intent, 0));
+    }
+
+    static AppList loadInstalledApps(Context ctx, Function<Intent, List<ResolveInfo>> resolve) {
         PackageManager pm = ctx.getPackageManager();
         String selfPkg = ctx.getPackageName();
         Map<String, TargetOption> map = new LinkedHashMap<>();
+        boolean incomplete = false;
 
         String[] categories = new String[] {
             Intent.CATEGORY_LEANBACK_LAUNCHER,
             Intent.CATEGORY_LAUNCHER
         };
         for (String cat : categories) {
-            if (Thread.currentThread().isInterrupted()) return Collections.emptyList();
+            if (Thread.currentThread().isInterrupted()) return new AppList(Collections.emptyList(), true);
             Intent query = new Intent(Intent.ACTION_MAIN);
             query.addCategory(cat);
-            List<ResolveInfo> res = pm.queryIntentActivities(query, 0);
+            List<ResolveInfo> res;
+            try {
+                res = resolve.apply(query);
+            } catch (RuntimeException unavailable) {
+                // A failed mobile query must not discard the TV launchers, or vice versa.
+                incomplete = true;
+                continue;
+            }
             for (ResolveInfo ri : res) {
-                if (Thread.currentThread().isInterrupted()) return Collections.emptyList();
+                if (Thread.currentThread().isInterrupted()) return new AppList(Collections.emptyList(), true);
                 if (ri == null || !usable(ri.activityInfo)) continue;
                 String pkg = ri.activityInfo.packageName;
                 if (selfPkg.equals(pkg) || "com.tcl.walleve".equals(pkg) || map.containsKey(pkg)) continue;
@@ -216,7 +176,7 @@ final class TargetCatalog {
                 return order != 0 ? order : a.packageName.compareTo(b.packageName);
             }
         });
-        return apps;
+        return new AppList(apps, incomplete);
     }
 
     private static boolean usable(ActivityInfo info) {
