@@ -34,7 +34,12 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        DeviceSettings.cleanupLegacyVoiceState(this);
+        if (savedInstanceState != null) {
+            String savedKey = savedInstanceState.getString("focusedKey");
+            for (KeySlot slot : KeySlot.ALL) {
+                if (slot.settingKey.equals(savedKey)) lastFocusedSlot = slot;
+            }
+        }
         dialogs = new MapperDialogs(this);
         setContentView(buildRootView());
     }
@@ -42,11 +47,33 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        BindingStore.ensureInitialBackup(this);
+        if (DeviceSettings.hasWriteSecureSettings(this)) {
+            if (BindingStore.ensureInitialBackup(this)) {
+                if (BindingStore.cleanupLegacy(this) != KeyConfiguration.Result.OK) {
+                    Toast.makeText(this, "旧按键清理未完成，请检查当前按键配置", Toast.LENGTH_LONG).show();
+                }
+                DeviceSettings.cleanupLegacyService(this);
+            } else {
+                Toast.makeText(this, "备份不可用，已暂停改键。请检查备份管理", Toast.LENGTH_LONG).show();
+            }
+        }
         dialogs.refreshApps();
         updatePermBadge();
         updateWirelessAdbBtn();
         renderSlotList();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        state.putString("focusedKey", lastFocusedSlot.settingKey);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
+    protected void onStop() {
+        // A picker or confirmation refers to the state before we left the app.
+        dialogs.dismiss();
+        super.onStop();
     }
 
     @Override
@@ -349,7 +376,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 lastFocusedSlot = slot;
-                dialogs.openPickerDialog(slot, info);
+                dialogs.openPickerDialog(slot);
             }
         });
         return row;

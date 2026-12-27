@@ -8,7 +8,8 @@ import android.provider.Settings;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.util.Map;
+import java.io.IOException;
+import org.json.JSONException;
 
 final class BindingStore {
     public static final class BoundInfo {
@@ -16,12 +17,14 @@ final class BindingStore {
         public final String intentUri;
         public final String packageName;
         public final String detail;
+        private final String original;
 
-        public BoundInfo(String label, String intentUri, String packageName, String detail) {
+        private BoundInfo(String label, String intentUri, String packageName, String detail, String original) {
             this.label = label;
             this.intentUri = intentUri;
             this.packageName = packageName;
             this.detail = detail;
+            this.original = original;
         }
     }
 
@@ -35,55 +38,60 @@ final class BindingStore {
         };
     }
 
-    private static SharedPreferences preferences(Context context) {
-        return context.getSharedPreferences(DeviceSettings.BACKUP_PREFS, Context.MODE_PRIVATE);
+    private static BackupFile backups(Context context) {
+        return new BackupFile(context.getFilesDir().toPath(), () -> {
+            SharedPreferences v1 = context.getSharedPreferences(DeviceSettings.BACKUP_PREFS, Context.MODE_PRIVATE);
+            if (!v1.getBoolean("has_backup", false)) return null;
+            return new BackupFile.Snapshot(v1.getLong("backup_time", 0L), key -> v1.getString(key, null));
+        });
     }
-
-    // SharedPreferences can update its memory cache even if the disk commit fails.
-    private static boolean uncommitted;
 
     static boolean ensureInitialBackup(Context context) {
-        return hasBackup(context) || (DeviceSettings.hasWriteSecureSettings(context)
-                && saveCurrentAsBackup(context));
+        if (!DeviceSettings.hasWriteSecureSettings(context)) return false;
+        try {
+            return backups(context).ensure(system(context));
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
-    static boolean hasBackup(Context context) {
-        return !uncommitted && preferences(context).getBoolean("has_backup", false);
+    static KeyConfiguration.Result cleanupLegacy(Context context) {
+        return KeyConfiguration.cleanupLegacy(system(context));
     }
 
-    static long getBackupTimestamp(Context context) {
-        return hasBackup(context) ? preferences(context).getLong("backup_time", 0L) : 0L;
+    static BackupFile.Snapshot readBackup(Context context) throws IOException, JSONException {
+        return backups(context).read();
     }
 
     static boolean saveCurrentAsBackup(Context context) {
+        if (!DeviceSettings.hasWriteSecureSettings(context)) return false;
         try {
-            Map<String, String> snapshot = KeyConfiguration.snapshot(system(context));
-            SharedPreferences.Editor editor = preferences(context).edit();
-            for (Map.Entry<String, String> entry : snapshot.entrySet()) {
-                // putString(key, null) removes stale values, including CustomKeyList.
-                editor.putString(entry.getKey(), entry.getValue());
-            }
-            uncommitted = true;
-            uncommitted = !editor.putBoolean("has_backup", true)
-                    .putLong("backup_time", System.currentTimeMillis()).commit();
-            return !uncommitted;
+            return backups(context).save(system(context));
         } catch (RuntimeException error) {
             return false;
         }
     }
 
     static KeyConfiguration.Result restoreBackup(Context context) {
-        if (!DeviceSettings.hasWriteSecureSettings(context) || !hasBackup(context)) {
-            return KeyConfiguration.Result.FAILED;
+        if (!DeviceSettings.hasWriteSecureSettings(context)) return KeyConfiguration.Result.FAILED;
+        try {
+            BackupFile.Snapshot saved = readBackup(context);
+            return saved == null ? KeyConfiguration.Result.BACKUP_FAILED
+                    : KeyConfiguration.restore(system(context), saved);
+        } catch (IOException | JSONException | RuntimeException failure) {
+            return KeyConfiguration.Result.BACKUP_FAILED;
         }
-        SharedPreferences backup = preferences(context);
-        return KeyConfiguration.restore(system(context), key -> backup.getString(key, null));
     }
 
     public static BoundInfo readBound(Context ctx, KeySlot slot) {
-        String raw = Settings.Global.getString(ctx.getContentResolver(), slot.settingKey);
+        String raw;
+        try {
+            raw = Settings.Global.getString(ctx.getContentResolver(), slot.settingKey);
+        } catch (RuntimeException unavailable) {
+            return new BoundInfo("无法读取", "", "", "请检查授权后重试", null);
+        }
         if (raw == null || raw.trim().isEmpty()) {
-            return new BoundInfo("未设置", "", "", "点击选择绑定应用或功能");
+            return new BoundInfo("未设置", "", "", "点击选择绑定应用或功能", raw);
         }
         try {
             JSONObject obj = new JSONObject(raw);
@@ -95,9 +103,9 @@ final class BindingStore {
             }
             String pkg = extractPackageFromIntentUri(intentUri);
             String detail = buildDetailText(intentUri, pkg);
-            return new BoundInfo(name, intentUri, pkg, detail);
+            return new BoundInfo(name, intentUri, pkg, detail, raw);
         } catch (Exception e) {
-            return new BoundInfo("解析异常", "", "", raw.substring(0, Math.min(40, raw.length())));
+            return new BoundInfo("解析异常", "", "", "原始配置无法识别，改键前请确认备份", raw);
         }
     }
 
@@ -136,7 +144,8 @@ final class BindingStore {
         return pkg.isEmpty() ? "自定义直启" : pkg;
     }
 
-    static KeyConfiguration.Result writeBound(Context ctx, KeySlot slot, TargetCatalog.TargetOption opt) {
+    static KeyConfiguration.Result writeBound(Context ctx, KeySlot slot, TargetCatalog.TargetOption opt,
+                                              BoundInfo displayed) {
         if (!DeviceSettings.hasWriteSecureSettings(ctx)) return KeyConfiguration.Result.FAILED;
         if (!ensureInitialBackup(ctx)) return KeyConfiguration.Result.BACKUP_FAILED;
         try {
@@ -155,7 +164,7 @@ final class BindingStore {
             root.put("keycodename", opt.label);
             root.put("behavior", arr);
 
-            return KeyConfiguration.bind(system(ctx), slot, root.toString());
+            return KeyConfiguration.bind(system(ctx), slot, root.toString(), displayed.original);
         } catch (Exception error) {
             return KeyConfiguration.Result.FAILED;
         }

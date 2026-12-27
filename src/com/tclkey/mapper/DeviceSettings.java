@@ -4,7 +4,6 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.provider.Settings;
-import org.json.JSONArray;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,36 +15,22 @@ final class DeviceSettings {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** Cleans up any leftover test voice keys or accessibility entry from older builds. */
-    public static void cleanupLegacyVoiceState(Context ctx) {
+    /** Remove our obsolete component without changing the global accessibility switch. */
+    static void cleanupLegacyService(Context ctx) {
         if (!hasWriteSecureSettings(ctx)) return;
         try {
             ContentResolver cr = ctx.getContentResolver();
-            if (Settings.Global.getString(cr, "CustomKey_231") != null) {
-                Settings.Global.putString(cr, "CustomKey_231", null);
-            }
-            if (Settings.Global.getString(cr, "CustomKey_0") != null) {
-                Settings.Global.putString(cr, "CustomKey_0", null);
-            }
-            if (Settings.Global.getString(cr, "tclkey_voice_slot") != null) {
-                Settings.Global.putString(cr, "tclkey_voice_slot", null);
-            }
-            removeFromCustomKeyList(cr, "0");
-            removeFromCustomKeyList(cr, "231");
-
             String a11y = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            if (a11y != null && a11y.contains("com.tclkey.mapper")) {
+            if (a11y != null && a11y.contains("com.tclkey.mapper/")) {
                 List<String> kept = new ArrayList<>();
-                for (String part : a11y.split(":")) {
-                    String p = part.trim();
-                    if (!p.isEmpty() && !p.startsWith("com.tclkey.mapper/")) {
-                        kept.add(p);
-                    }
+                for (String part : a11y.split(":", -1)) {
+                    if (!part.trim().startsWith("com.tclkey.mapper/")) kept.add(part);
                 }
                 String joined = android.text.TextUtils.join(":", kept);
-                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, joined.isEmpty() ? null : joined);
-                if (kept.isEmpty()) {
-                    Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 0);
+                if (!joined.equals(a11y) && a11y.equals(Settings.Secure.getString(cr,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))) {
+                    Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                            joined.isEmpty() ? null : joined);
                 }
             }
         } catch (Exception ignored) {
@@ -81,18 +66,4 @@ final class DeviceSettings {
         }
     }
 
-    private static void removeFromCustomKeyList(ContentResolver cr, String codeStr) {
-        try {
-            String raw = Settings.Global.getString(cr, "CustomKeyList");
-            if (raw == null || !raw.trim().startsWith("[")) return;
-            JSONArray oldArr = new JSONArray(raw);
-            JSONArray newArr = new JSONArray();
-            for (int i = 0; i < oldArr.length(); i++) {
-                String v = oldArr.optString(i);
-                if (!codeStr.equals(v)) newArr.put(v);
-            }
-            Settings.Global.putString(cr, "CustomKeyList", newArr.toString());
-        } catch (Exception ignored) {
-        }
-    }
 }

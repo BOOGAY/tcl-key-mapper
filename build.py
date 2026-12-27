@@ -37,9 +37,11 @@ def tests(work):
     if hashlib.sha256(jar.read_bytes()).hexdigest() != JSON_SHA256:
         raise ValueError('Invalid cached test dependency')
     run(jdk('javac'), '--release', '8', '-encoding', 'UTF-8', '-cp', jar, '-d', work,
-        SRC / 'KeySlot.java', SRC / 'KeyConfiguration.java', ROOT / 'tests/KeyConfigurationTest.java')
-    run(jdk('java'), '-ea', '-cp', os.pathsep.join(map(str, [work, jar])),
-        'com.tclkey.mapper.KeyConfigurationTest')
+        SRC / 'KeySlot.java', SRC / 'KeyConfiguration.java', SRC / 'BackupFile.java',
+        *sorted((ROOT / 'tests').glob('*.java')))
+    for test in sorted((ROOT / 'tests').glob('*Test.java')):
+        run(jdk('java'), '-ea', '-cp', os.pathsep.join(map(str, [work, jar])),
+            'com.tclkey.mapper.' + test.stem)
 
 
 def apk(work, unsigned):

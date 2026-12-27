@@ -35,6 +35,11 @@ final class MapperDialogs {
 
     boolean isShowing() { return activeDialog != null && activeDialog.isShowing(); }
 
+    void dismiss() {
+        if (activeDialog != null) activeDialog.dismiss();
+        activeDialog = null;
+    }
+
     private int dp(int value) { return host.dp(value); }
 
     private AlertDialog track(AlertDialog dialog) {
@@ -62,7 +67,8 @@ final class MapperDialogs {
         String message;
         switch (result) {
             case OK: message = success; break;
-            case BACKUP_FAILED: message = "无法保存初始备份，未更改按键"; break;
+            case CONFLICT: message = "按键已被其他应用修改，请重新选择"; break;
+            case BACKUP_FAILED: message = "备份不可用，未更改按键。请检查备份管理"; break;
             case ROLLBACK_INCOMPLETE: message = "部分设置未能回滚，请检查当前按键配置"; break;
             default: message = "写入失败，请检查授权和按键设置";
         }
@@ -71,7 +77,8 @@ final class MapperDialogs {
         host.renderSlotList();
     }
 
-    void openPickerDialog(final KeySlot slot, final BindingStore.BoundInfo current) {
+    void openPickerDialog(final KeySlot slot) {
+        BindingStore.BoundInfo current = BindingStore.readBound(host, slot);
         LinearLayout container = new LinearLayout(host);
         container.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable dlgBg = new GradientDrawable();
@@ -113,7 +120,13 @@ final class MapperDialogs {
                 @Override
                 public void onClick(View v) {
                     dialog.dismiss();
-                    String err = TargetCatalog.launchIntentUri(host, current.intentUri);
+                    BindingStore.BoundInfo latest = BindingStore.readBound(host, slot);
+                    if (!current.intentUri.equals(latest.intentUri)) {
+                        Toast.makeText(host, "绑定已改变，请重新选择按键", Toast.LENGTH_SHORT).show();
+                        host.renderSlotList();
+                        return;
+                    }
+                    String err = TargetCatalog.launchIntentUri(host, latest.intentUri);
                     if (err != null) {
                         Toast.makeText(host, err, Toast.LENGTH_LONG).show();
                     }
@@ -133,7 +146,7 @@ final class MapperDialogs {
         listBox.addView(host.makeMiniGroupHeader(title, dp(margin)));
         for (TargetCatalog.TargetOption opt : options) {
             View row = makePickerRow(opt.label, opt.subtitle, opt.icon, slot.accentColor, isTargetBound(opt, current));
-            row.setOnClickListener(v -> applySelection(slot, opt, dialog));
+            row.setOnClickListener(v -> applySelection(slot, opt, current, dialog));
             listBox.addView(row);
         }
     }
@@ -230,12 +243,13 @@ final class MapperDialogs {
         return row;
     }
 
-    private void applySelection(KeySlot slot, TargetCatalog.TargetOption opt, AlertDialog dialog) {
+    private void applySelection(KeySlot slot, TargetCatalog.TargetOption opt,
+                                BindingStore.BoundInfo displayed, AlertDialog dialog) {
         if (!DeviceSettings.hasWriteSecureSettings(host)) {
             Toast.makeText(host, "缺少 WRITE_SECURE_SETTINGS 权限，请通过 ADB 授权", Toast.LENGTH_LONG).show();
             return;
         }
-        KeyConfiguration.Result result = BindingStore.writeBound(host, slot, opt);
+        KeyConfiguration.Result result = BindingStore.writeBound(host, slot, opt, displayed);
         dialog.dismiss();
         showWriteResult(result, "已更新：" + slot.title + " → " + opt.label);
     }
@@ -358,10 +372,17 @@ final class MapperDialogs {
         head.setTypeface(Typeface.DEFAULT_BOLD);
         container.addView(head);
 
-        long ts = BindingStore.getBackupTimestamp(host);
-        String tsText = ts > 0
-                ? ("上次保存：" + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(ts)))
-                : (BindingStore.hasBackup(host) ? "已有初始默认备份" : "暂无备份快照");
+        BackupFile.Snapshot backup = null;
+        String tsText;
+        try {
+            backup = BindingStore.readBackup(host);
+            if (backup == null) tsText = "暂无备份快照";
+            else if (backup.timestamp == 0) tsText = "已有初始默认备份";
+            else tsText = "上次保存：" + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                    .format(new Date(backup.timestamp));
+        } catch (Exception error) {
+            tsText = "旧备份无法读取。请先检查当前按键，再决定是否替换。";
+        }
         TextView sub = new TextView(host);
         sub.setText(tsText);
         sub.setTextColor(0xFF8B99AE);
@@ -372,18 +393,25 @@ final class MapperDialogs {
         final AlertDialog dialog = createDialog(container);
 
         View saveRow = makePickerRow("💾 保存当前配置为备份", "将当前 5 颗按键绑定更新为备份快照", null, 0xFF3FD070, false);
-        saveRow.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                boolean saved = BindingStore.saveCurrentAsBackup(host);
-                dialog.dismiss();
-                Toast.makeText(host, saved ? "已保存当前按键配置为备份" : "备份失败，请检查存储空间和权限",
-                        Toast.LENGTH_SHORT).show();
+        saveRow.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (!DeviceSettings.hasWriteSecureSettings(host)) {
+                Toast.makeText(host, "请先通过 ADB 授权", Toast.LENGTH_SHORT).show();
+                return;
             }
+            track(new AlertDialog.Builder(host)
+                    .setTitle("保存当前按键配置？")
+                    .setMessage("现有备份将被替换，当前未绑定的按键也会记录为空。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("保存", (d, which) -> {
+                        boolean saved = BindingStore.saveCurrentAsBackup(host);
+                        Toast.makeText(host, saved ? "已保存当前按键配置为备份" : "保存失败，原备份未替换",
+                                Toast.LENGTH_LONG).show();
+                    }).create()).show();
         });
         container.addView(saveRow);
 
-        if (BindingStore.hasBackup(host)) {
+        if (backup != null) {
             View restoreRow = makePickerRow("↺ 恢复已保存的备份", "回滚至上次保存的快捷键配置", null, 0xFF4DA3FF, false);
             restoreRow.setOnClickListener(new View.OnClickListener() {
                 @Override

@@ -2,6 +2,7 @@ package com.tclkey.mapper;
 
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONTokener;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -12,6 +13,7 @@ import java.util.Objects;
 /** Shared write path for one binding and a full Q10L backup. No Android context required. */
 final class KeyConfiguration {
     static final String LIST = "CustomKeyList";
+    private static final String VOICE = "tclkey_voice_slot";
 
     interface Reader {
         String get(String key);
@@ -22,7 +24,7 @@ final class KeyConfiguration {
     }
 
     enum Result {
-        OK, FAILED, BACKUP_FAILED, ROLLBACK_INCOMPLETE
+        OK, FAILED, CONFLICT, BACKUP_FAILED, ROLLBACK_INCOMPLETE
     }
 
     // A missing value in the v1 backup is a real unbound slot, not "skip this key".
@@ -42,33 +44,50 @@ final class KeyConfiguration {
     static Result restore(Settings settings, Reader backup) {
         try {
             Map<String, String> values = snapshot(backup);
-            String current = settings.get(LIST);
-            values.put(LIST, mergeList(current, values.get(LIST)));
-            return apply(settings, values, current);
+            Map<String, String> current = snapshot(settings);
+            values.put(LIST, mergeList(current.get(LIST), values.get(LIST)));
+            return applyChecked(settings, values, current);
         } catch (JSONException | RuntimeException failure) {
             return Result.FAILED;
         }
     }
 
     static Result bind(Settings settings, KeySlot slot, String binding) {
+        try {
+            return bind(settings, slot, binding, settings.get(slot.settingKey));
+        } catch (RuntimeException unavailable) {
+            return Result.FAILED;
+        }
+    }
+
+    static Result bind(Settings settings, KeySlot slot, String binding, String expectedBinding) {
         Map<String, String> values = new LinkedHashMap<>();
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put(slot.settingKey, expectedBinding);
         values.put(slot.settingKey, binding);
-        if (slot.inCustomKeyList) {
-            try {
+        try {
+            if (!Objects.equals(expectedBinding, settings.get(slot.settingKey))) return Result.CONFLICT;
+            if (slot.inCustomKeyList) {
                 String current = settings.get(LIST);
+                expected.put(LIST, current);
                 JSONArray list = parseList(current);
                 String code = Integer.toString(slot.keycode);
                 values.put(LIST, contains(list, code) ? current : list.put(code).toString());
-                return apply(settings, values, current);
-            } catch (JSONException | RuntimeException failure) {
-                return Result.FAILED;
             }
+            return applyChecked(settings, values, expected);
+        } catch (JSONException | RuntimeException failure) {
+            return Result.FAILED;
         }
-        return apply(settings, values, null);
     }
 
     private static JSONArray parseList(String raw) throws JSONException {
-        return raw == null || raw.trim().isEmpty() ? new JSONArray() : new JSONArray(raw);
+        if (raw == null || raw.trim().isEmpty()) return new JSONArray();
+        JSONTokener input = new JSONTokener(raw);
+        Object parsed = input.nextValue();
+        if (!(parsed instanceof JSONArray) || input.nextClean() != 0) {
+            throw new JSONException("Invalid CustomKeyList");
+        }
+        return (JSONArray) parsed;
     }
 
     private static boolean contains(JSONArray list, String code) {
@@ -82,10 +101,10 @@ final class KeyConfiguration {
     private static String mergeList(String current, String saved) throws JSONException {
         JSONArray before = parseList(current);
         JSONArray requested = parseList(saved);
+        if (Objects.equals(current, saved)) return current;
         JSONArray merged = new JSONArray();
         for (int i = 0; i < before.length(); i++) {
             String code = before.optString(i);
-            if ("0".equals(code) || "231".equals(code)) continue;
             boolean managed = false;
             for (KeySlot slot : KeySlot.ALL) {
                 if (slot.inCustomKeyList && code.equals(Integer.toString(slot.keycode))) {
@@ -95,46 +114,91 @@ final class KeyConfiguration {
             }
             if (!managed) merged.put(before.get(i));
         }
-        for (KeySlot slot : KeySlot.ALL) {
-            String code = Integer.toString(slot.keycode);
-            if (slot.inCustomKeyList && contains(requested, code)) merged.put(code);
+        for (int i = 0; i < requested.length(); ++i) {
+            String code = requested.optString(i);
+            for (KeySlot slot : KeySlot.ALL) {
+                if (slot.inCustomKeyList && code.equals(Integer.toString(slot.keycode))
+                        && !contains(merged, code)) merged.put(requested.get(i));
+            }
         }
         return merged.length() == 0 && saved == null ? null : merged.toString();
     }
 
+    // Codes 0 and 231 also exist outside this app. A number alone does not
+    // identify a legacy mapping. Only remove values matching our own marker.
+    static Result cleanupLegacy(Settings settings) {
+        try {
+            String marker = settings.get(VOICE);
+            if (marker == null || marker.trim().isEmpty()) return Result.OK;
+            String raw = settings.get(LIST);
+            JSONArray list = parseList(raw);
+            JSONArray kept = new JSONArray();
+            Map<String, String> desired = new LinkedHashMap<>();
+            Map<String, String> expected = new LinkedHashMap<>();
+            for (String code : new String[]{"0", "231"}) {
+                String key = "CustomKey_" + code;
+                if (marker.equals(settings.get(key))) {
+                    desired.put(key, null);
+                    expected.put(key, marker);
+                }
+            }
+            for (int i = 0; i < list.length(); i++) {
+                if (!desired.containsKey("CustomKey_" + list.optString(i))) kept.put(list.get(i));
+            }
+            if (list.length() != kept.length()) {
+                desired.put(LIST, kept.toString());
+                expected.put(LIST, raw);
+            }
+            desired.put(VOICE, null);
+            expected.put(VOICE, marker);
+            return applyChecked(settings, desired, expected);
+        } catch (JSONException | RuntimeException failure) {
+            return Result.FAILED;
+        }
+    }
+
     // Settings.Global has no multi-key transaction. Verify every write and unwind in reverse.
-    private static Result apply(Settings settings, Map<String, String> desired, String listRead) {
-        Map<String, String> original = new LinkedHashMap<>();
+    private static Result applyChecked(Settings settings, Map<String, String> desired,
+                                       Map<String, String> original) {
         List<String> attempted = new ArrayList<>();
         try {
-            for (String key : desired.keySet()) {
-                original.put(key, LIST.equals(key) ? listRead : settings.get(key));
-            }
             for (Map.Entry<String, String> entry : desired.entrySet()) {
                 String key = entry.getKey();
                 String value = entry.getValue();
                 if (!Objects.equals(settings.get(key), original.get(key))) {
-                    return rollback(settings, original, attempted);
+                    return rollback(settings, original, desired, attempted);
                 }
                 if (Objects.equals(original.get(key), value)) continue;
                 attempted.add(key);
                 if (!settings.put(key, value) || !Objects.equals(settings.get(key), value)) {
-                    return rollback(settings, original, attempted);
+                    return rollback(settings, original, desired, attempted);
+                }
+            }
+            for (Map.Entry<String, String> entry : desired.entrySet()) {
+                if (!Objects.equals(settings.get(entry.getKey()), entry.getValue())) {
+                    return rollback(settings, original, desired, attempted);
                 }
             }
             return Result.OK;
         } catch (RuntimeException failure) {
-            return rollback(settings, original, attempted);
+            return rollback(settings, original, desired, attempted);
         }
     }
 
-    private static Result rollback(Settings settings, Map<String, String> old, List<String> attempted) {
+    private static Result rollback(Settings settings, Map<String, String> old,
+                                   Map<String, String> desired, List<String> attempted) {
         Result result = Result.FAILED;
         for (int i = attempted.size() - 1; i >= 0; --i) {
             String key = attempted.get(i);
             String value = old.get(key);
             try {
-                if (Objects.equals(settings.get(key), value)) continue;
+                String observed = settings.get(key);
+                if (Objects.equals(observed, value)) continue;
+                if (!Objects.equals(observed, desired.get(key))) {
+                    // Another writer changed this slot. Its value takes precedence.
+                    result = Result.ROLLBACK_INCOMPLETE;
+                    continue;
+                }
                 if (!settings.put(key, value) || !Objects.equals(settings.get(key), value)) {
                     result = Result.ROLLBACK_INCOMPLETE;
                 }

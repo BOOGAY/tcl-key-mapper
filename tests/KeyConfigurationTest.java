@@ -37,11 +37,22 @@ public final class KeyConfigurationTest {
         assert bind(tv, KeySlot.RED, "new") == Result.OK;
         assert restore(tv, saved::get) == Result.OK;
         assert "old".equals(tv.get(RED)) && tv.get(APP) == null && tv.get(LIST) == null;
+        int writesBeforeConflict = tv.writes;
+        assert bind(tv, KeySlot.RED, "stale", "different") == Result.CONFLICT;
+        assert bind(tv, KeySlot.BILI, "stale", "already removed") == Result.CONFLICT;
+        assert tv.writes == writesBeforeConflict;
+        tv.values.put(LIST, "[4171, 123]");
+        Map<String, String> noChange = snapshot(tv);
+        assert restore(tv, noChange::get) == Result.OK && tv.writes == writesBeforeConflict;
 
         tv.values.put(LIST, "[123,\"0\",\"231\",\"4171\"]");
         saved.put(LIST, "[\"4176\",\"456\",\"4176\"]");
         assert restore(tv, saved::get) == Result.OK;
-        assert "[123,\"4176\"]".equals(tv.get(LIST));
+        assert "[123,\"0\",\"231\",\"4176\"]".equals(tv.get(LIST));
+        saved.put(LIST, "[4176,\"4171\",4176]");
+        assert restore(tv, saved::get) == Result.OK;
+        assert "[123,\"0\",\"231\",4176,\"4171\"]".equals(tv.get(LIST));
+        saved.put(LIST, "[\"4176\",\"456\",\"4176\"]");
         tv.values.put(LIST, "invalid");
         assert bind(tv, KeySlot.BILI, "new") == Result.FAILED;
         assert restore(tv, saved::get) == Result.FAILED;
@@ -61,6 +72,48 @@ public final class KeyConfigurationTest {
         };
         assert bind(concurrent, KeySlot.BILI, "new") == Result.FAILED;
         assert "[123]".equals(concurrent.get(LIST)) && concurrent.get(APP) == null;
+
+        Fake late = new Fake() {
+            @Override public boolean put(String key, String value) {
+                if (LIST.equals(key) && value != null) values.put(APP, "external update");
+                return super.put(key, value);
+            }
+        };
+        assert bind(late, KeySlot.BILI, "mine") == Result.ROLLBACK_INCOMPLETE;
+        assert "external update".equals(late.get(APP)) && late.get(LIST) == null;
+
+        Fake overwrite = new Fake() {
+            @Override public boolean put(String key, String value) {
+                if (LIST.equals(key)) {
+                    values.put(APP, "external app");
+                    values.put(LIST, "[99]");
+                    return false;
+                }
+                return super.put(key, value);
+            }
+        };
+        assert bind(overwrite, KeySlot.BILI, "mine") == Result.ROLLBACK_INCOMPLETE;
+        assert "external app".equals(overwrite.get(APP)) && "[99]".equals(overwrite.get(LIST));
+
+        Fake legacy = new Fake();
+        legacy.values.put(LIST, "[123, \"4171\",0,231]");
+        legacy.values.put("CustomKey_0", "unused");
+        legacy.values.put("CustomKey_231", "foreign");
+        assert cleanupLegacy(legacy) == Result.OK && legacy.writes == 0;
+        assert "[123, \"4171\",0,231]".equals(legacy.get(LIST));
+        legacy.values.put("tclkey_voice_slot", "unused");
+        Map<String, String> oldState = new HashMap<>(legacy.values);
+        legacy.deny = 3;
+        assert cleanupLegacy(legacy) == Result.FAILED;
+        assert legacy.values.equals(oldState);
+        assert cleanupLegacy(legacy) == Result.OK;
+        assert "[123,\"4171\",231]".equals(legacy.get(LIST));
+        assert "foreign".equals(legacy.get("CustomKey_231"));
+        assert legacy.get("tclkey_voice_slot") == null && legacy.get("CustomKey_0") == null;
+        int count = legacy.writes;
+        assert cleanupLegacy(legacy) == Result.OK && legacy.writes == count;
+        legacy.values.put(LIST, "[1,2] garbage");
+        assert bind(legacy, KeySlot.BILI, "mine") == Result.FAILED && legacy.writes == count;
 
         for (int failedWrite = 1; failedWrite <= 6; failedWrite++) {
             for (int mode = 0; mode < 3; mode++) {
