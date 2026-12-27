@@ -1,6 +1,7 @@
 package com.tclkey.mapper;
 
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -11,27 +12,39 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.BaseAdapter;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** Short-lived dialogs share one host. The activity owns focus and the remote view. */
 final class MapperDialogs {
+    interface AppSource {
+        List<TargetCatalog.TargetOption> load(Context context);
+    }
+
     private final MainActivity host;
     private final List<TargetCatalog.TargetOption> cachedPresets = TargetCatalog.buildPresets();
-    private List<TargetCatalog.TargetOption> cachedApps = java.util.Collections.emptyList();
+    private final AppSource source;
     private AlertDialog activeDialog;
 
-    MapperDialogs(MainActivity host) { this.host = host; }
+    MapperDialogs(MainActivity host) { this(host, TargetCatalog::loadInstalledApps); }
 
-    void refreshApps() { cachedApps = TargetCatalog.loadInstalledApps(host); }
+    MapperDialogs(MainActivity host, AppSource source) {
+        this.host = host;
+        this.source = source;
+    }
 
     boolean isShowing() { return activeDialog != null && activeDialog.isShowing(); }
 
@@ -43,8 +56,13 @@ final class MapperDialogs {
     private int dp(int value) { return host.dp(value); }
 
     private AlertDialog track(AlertDialog dialog) {
+        return track(dialog, null);
+    }
+
+    private AlertDialog track(AlertDialog dialog, Runnable cleanup) {
         activeDialog = dialog;
         dialog.setOnDismissListener(d -> {
+            if (cleanup != null) cleanup.run();
             if (activeDialog == dialog) activeDialog = null;
         });
         return dialog;
@@ -78,6 +96,7 @@ final class MapperDialogs {
     }
 
     void openPickerDialog(final KeySlot slot) {
+        if (isShowing()) return;
         BindingStore.BoundInfo current = BindingStore.readBound(host, slot);
         LinearLayout container = new LinearLayout(host);
         container.setOrientation(LinearLayout.VERTICAL);
@@ -102,151 +121,236 @@ final class MapperDialogs {
         curLine.setPadding(0, dp(4), 0, dp(14));
         container.addView(curLine);
 
-        ScrollView scroll = new ScrollView(host);
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(360));
-        scroll.setLayoutParams(sLp);
+        ListView list = new ListView(host);
+        list.setDivider(null);
+        list.setDividerHeight(dp(6));
+        list.setSelector(android.R.color.transparent);
+        container.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
 
-        LinearLayout listBox = new LinearLayout(host);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(listBox);
-        container.addView(scroll);
-
-        final AlertDialog dialog = createDialog(container);
-
-        if (current.intentUri != null && !current.intentUri.isEmpty()) {
-            View testRow = makePickerRow("▶ 立即测试当前绑定", "直接试启：" + current.label, null, 0xFF3FD070, false);
-            testRow.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    dialog.dismiss();
-                    BindingStore.BoundInfo latest = BindingStore.readBound(host, slot);
-                    if (!current.intentUri.equals(latest.intentUri)) {
-                        Toast.makeText(host, "绑定已改变，请重新选择按键", Toast.LENGTH_SHORT).show();
-                        host.renderSlotList();
-                        return;
-                    }
-                    String err = TargetCatalog.launchIntentUri(host, latest.intentUri);
-                    if (err != null) {
-                        Toast.makeText(host, err, Toast.LENGTH_LONG).show();
-                    }
-                }
-            });
-            listBox.addView(testRow);
+        boolean canTest = current.intentUri != null && !current.intentUri.isEmpty();
+        if (canTest) {
+            PickerRow test = new PickerRow(0xFF3FD070, false, false);
+            test.bind("▶ 立即测试当前绑定", "直接试启：" + current.label, null, false);
+            list.addHeaderView(test, null, true);
         }
+        list.addHeaderView(pickerHeader("常用系统功能（直启）"), null, false);
+        for (TargetCatalog.TargetOption option : cachedPresets) {
+            PickerRow row = new PickerRow(slot.accentColor, true, false);
+            row.bind(option.label, option.subtitle, option.icon, isTargetBound(option, current));
+            list.addHeaderView(row, option, true);
+        }
+        TextView header = pickerHeader("正在读取本机应用…");
+        list.addHeaderView(header, null, false);
 
-        addOptions(listBox, "常用系统功能（直启）", 12, cachedPresets, slot, current, dialog);
-        addOptions(listBox, "本机已安装应用（" + cachedApps.size() + " 个）", 14, cachedApps, slot, current, dialog);
+        AlertDialog dialog = new AlertDialog.Builder(host, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+                .setView(container).create();
+        InstalledApps apps = new InstalledApps(dialog, slot, current);
+        list.setAdapter(apps);
+        track(dialog, apps::close);
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (activeDialog != dialog || !dialog.isShowing()) return;
+            Object item = parent.getItemAtPosition(position);
+            if (item instanceof TargetCatalog.TargetOption) {
+                applySelection(slot, (TargetCatalog.TargetOption) item, current, dialog);
+            } else if (canTest && position == 0) {
+                dialog.dismiss();
+                testCurrent(slot, current);
+            }
+        });
         show(dialog, 640);
+        list.requestFocus();
+        apps.load(header);
     }
 
-    private void addOptions(LinearLayout listBox, String title, int margin,
-                            List<TargetCatalog.TargetOption> options, KeySlot slot,
-                            BindingStore.BoundInfo current, AlertDialog dialog) {
-        listBox.addView(host.makeMiniGroupHeader(title, dp(margin)));
-        for (TargetCatalog.TargetOption opt : options) {
-            View row = makePickerRow(opt.label, opt.subtitle, opt.icon, slot.accentColor, isTargetBound(opt, current));
-            row.setOnClickListener(v -> applySelection(slot, opt, current, dialog));
-            listBox.addView(row);
+    private TextView pickerHeader(String title) {
+        TextView header = host.makeMiniGroupHeader(title, 0);
+        header.setLayoutParams(new ListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        header.setPadding(0, dp(10), 0, dp(4));
+        return header;
+    }
+
+    private void testCurrent(KeySlot slot, BindingStore.BoundInfo current) {
+        BindingStore.BoundInfo latest = BindingStore.readBound(host, slot);
+        if (!current.intentUri.equals(latest.intentUri)) {
+            Toast.makeText(host, "绑定已改变，请重新选择按键", Toast.LENGTH_SHORT).show();
+            host.renderSlotList();
+            return;
+        }
+        String err = TargetCatalog.launchIntentUri(host, latest.intentUri);
+        if (err != null) Toast.makeText(host, err, Toast.LENGTH_LONG).show();
+    }
+
+    /** Each picker owns one cancellable queue. Only visible rows request an icon. */
+    private final class InstalledApps extends BaseAdapter {
+        private final ExecutorService worker = Executors.newSingleThreadExecutor();
+        private final AlertDialog dialog;
+        private final KeySlot slot;
+        private final BindingStore.BoundInfo current;
+        private List<TargetCatalog.TargetOption> options = Collections.emptyList();
+
+        InstalledApps(AlertDialog dialog, KeySlot slot, BindingStore.BoundInfo current) {
+            this.dialog = dialog;
+            this.slot = slot;
+            this.current = current;
+        }
+
+        private boolean active() { return activeDialog == dialog && dialog.isShowing(); }
+
+        void load(TextView header) {
+            Context app = host.getApplicationContext();
+            worker.execute(() -> {
+                try {
+                    List<TargetCatalog.TargetOption> result = source.load(app);
+                    host.runOnUiThread(() -> {
+                        if (!active()) return;
+                        options = result;
+                        header.setText("本机已安装应用（" + options.size() + " 个）");
+                        notifyDataSetChanged();
+                    });
+                } catch (RuntimeException unavailable) {
+                    host.runOnUiThread(() -> {
+                        if (active()) {
+                            header.setText("无法读取本机应用，请关闭后重试");
+                        }
+                    });
+                }
+            });
+        }
+
+        void close() { worker.shutdownNow(); }
+
+        @Override public int getCount() { return options.size(); }
+        @Override public TargetCatalog.TargetOption getItem(int position) { return options.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override public View getView(int position, View convert, ViewGroup parent) {
+            PickerRow row = convert instanceof PickerRow ? (PickerRow) convert
+                    : new PickerRow(slot.accentColor, true, false);
+            TargetCatalog.TargetOption option = getItem(position);
+            if (row.getTag() == option) return row;
+            if (row.request != null) row.request.cancel(false);
+            row.setTag(option);
+            row.bind(option.label, option.subtitle, null, isTargetBound(option, current));
+            if (active()) {
+                row.request = worker.submit(() -> {
+                    Drawable icon = TargetCatalog.loadPkgIcon(host.getPackageManager(), option.packageName);
+                    host.runOnUiThread(() -> {
+                        if (active() && row.getTag() == option) row.icon.setImageDrawable(icon);
+                    });
+                });
+            }
+            return row;
         }
     }
 
     private boolean isTargetBound(TargetCatalog.TargetOption opt, BindingStore.BoundInfo current) {
-        if (current == null || current.intentUri == null || current.intentUri.isEmpty()) return false;
-        if (current.intentUri.equals(opt.intentUri)) return true;
-        if (!opt.isPreset && opt.packageName != null && opt.packageName.equals(current.packageName)) {
-            for (TargetCatalog.TargetOption p : cachedPresets) {
-                if (current.intentUri.equals(p.intentUri)) return false;
-            }
-            return true;
+        if (current == null || !opt.intentUri.equals(current.intentUri)) return false;
+        if (opt.isPreset) return true;
+        for (TargetCatalog.TargetOption preset : cachedPresets) {
+            if (preset.intentUri.equals(current.intentUri)) return false;
         }
-        return false;
+        return true;
     }
 
-    private View makePickerRow(String title, String subtitle, Drawable icon, int focusColor, boolean isCurrent) {
-        LinearLayout row = new LinearLayout(host);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(14), dp(10));
-        row.setFocusable(true);
-        row.setClickable(true);
+    private View makePickerRow(String title, String subtitle, Drawable icon, int focusColor, boolean active) {
+        PickerRow row = new PickerRow(focusColor, icon != null, true);
+        row.bind(title, subtitle, icon, active);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(6);
         row.setLayoutParams(lp);
+        return row;
+    }
 
-        GradientDrawable normal = new GradientDrawable();
-        normal.setColor(isCurrent ? 0xFF102030 : 0xFF0B101B);
-        normal.setCornerRadius(dp(11));
-        normal.setStroke(dp(1), isCurrent ? focusColor : 0xFF1F2A3C);
+    private final class PickerRow extends LinearLayout {
+        private final TextView title;
+        private final TextView subtitle;
+        private final TextView badge;
+        private final ImageView icon;
+        private final GradientDrawable normal = new GradientDrawable();
+        private final int accent;
+        private final boolean standalone;
+        private Future<?> request;
 
-        GradientDrawable focused = new GradientDrawable();
-        focused.setColor(0xFF1E293D);
-        focused.setCornerRadius(dp(11));
-        focused.setStroke(dp(2), focusColor);
+        PickerRow(int accent, boolean withIcon, boolean standalone) {
+            super(host);
+            this.accent = accent;
+            this.standalone = standalone;
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(dp(14), dp(10), dp(14), dp(10));
+            setFocusable(standalone);
+            setClickable(standalone);
 
-        StateListDrawable sld = new StateListDrawable();
-        sld.addState(new int[]{android.R.attr.state_focused}, focused);
-        sld.addState(new int[]{android.R.attr.state_pressed}, focused);
-        sld.addState(new int[]{}, normal);
-        row.setBackground(sld);
+            normal.setCornerRadius(dp(11));
+            GradientDrawable focused = new GradientDrawable();
+            focused.setColor(0xFF1E293D);
+            focused.setCornerRadius(dp(11));
+            focused.setStroke(dp(2), accent);
+            StateListDrawable states = new StateListDrawable();
+            states.addState(new int[]{android.R.attr.state_focused}, focused);
+            states.addState(new int[]{android.R.attr.state_selected}, focused);
+            states.addState(new int[]{android.R.attr.state_pressed}, focused);
+            states.addState(new int[]{}, normal);
+            setBackground(states);
 
-        if (icon != null) {
-            ImageView iv = new ImageView(host);
-            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(34), dp(34));
-            ivLp.rightMargin = dp(12);
-            iv.setLayoutParams(ivLp);
-            iv.setImageDrawable(icon);
-            row.addView(iv);
-        }
+            icon = new ImageView(host);
+            if (withIcon) {
+                LayoutParams iconParams = new LayoutParams(dp(34), dp(34));
+                iconParams.rightMargin = dp(12);
+                addView(icon, iconParams);
+            }
+            LinearLayout col = new LinearLayout(host);
+            col.setOrientation(VERTICAL);
+            title = line(15, 0xFFF0F6FC);
+            subtitle = line(11, 0xFF8B99AE);
+            col.addView(title);
+            col.addView(subtitle);
+            addView(col, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
-        LinearLayout col = new LinearLayout(host);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView t1 = new TextView(host);
-        t1.setText(title);
-        t1.setTextColor(0xFFF0F6FC);
-        t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        t1.setSingleLine(true);
-        t1.setEllipsize(TextUtils.TruncateAt.END);
-        col.addView(t1);
-
-        TextView t2 = new TextView(host);
-        t2.setText(subtitle);
-        t2.setTextColor(0xFF8B99AE);
-        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        t2.setSingleLine(true);
-        t2.setEllipsize(TextUtils.TruncateAt.END);
-        col.addView(t2);
-
-        row.addView(col);
-
-        if (isCurrent) {
-            TextView tag = new TextView(host);
-            tag.setText("当前绑定");
-            tag.setTextColor(focusColor);
-            tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            tag.setTypeface(Typeface.DEFAULT_BOLD);
-            tag.setPadding(dp(9), dp(4), dp(9), dp(4));
+            badge = line(11, accent);
+            badge.setText("当前绑定");
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            badge.setPadding(dp(9), dp(4), dp(9), dp(4));
             GradientDrawable tagBg = new GradientDrawable();
             tagBg.setCornerRadius(dp(9));
-            tagBg.setColor((focusColor & 0x00FFFFFF) | 0x2A000000);
-            tagBg.setStroke(dp(1), focusColor);
-            tag.setBackground(tagBg);
-            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tagLp.leftMargin = dp(10);
-            tag.setLayoutParams(tagLp);
-            row.addView(tag);
+            tagBg.setColor((accent & 0x00FFFFFF) | 0x2A000000);
+            tagBg.setStroke(dp(1), accent);
+            badge.setBackground(tagBg);
+            LayoutParams badgeParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            badgeParams.leftMargin = dp(10);
+            addView(badge, badgeParams);
         }
-        return row;
+
+        private TextView line(int size, int color) {
+            TextView text = new TextView(host);
+            text.setTextColor(color);
+            text.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+            text.setSingleLine(true);
+            text.setEllipsize(TextUtils.TruncateAt.END);
+            return text;
+        }
+
+        void bind(String label, String detail, Drawable image, boolean active) {
+            title.setText(label);
+            subtitle.setText(detail);
+            icon.setImageDrawable(image);
+            normal.setColor(active ? 0xFF102030 : 0xFF0B101B);
+            normal.setStroke(dp(1), active ? accent : 0xFF1F2A3C);
+            badge.setVisibility(active && !standalone ? VISIBLE : GONE);
+        }
     }
 
     private void applySelection(KeySlot slot, TargetCatalog.TargetOption opt,
                                 BindingStore.BoundInfo displayed, AlertDialog dialog) {
         if (!DeviceSettings.hasWriteSecureSettings(host)) {
             Toast.makeText(host, "缺少 WRITE_SECURE_SETTINGS 权限，请通过 ADB 授权", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!TargetCatalog.stillAvailable(host.getPackageManager(), opt)) {
+            dialog.dismiss();
+            Toast.makeText(host, "该应用已不可用，请重新选择", Toast.LENGTH_LONG).show();
             return;
         }
         KeyConfiguration.Result result = BindingStore.writeBound(host, slot, opt, displayed);

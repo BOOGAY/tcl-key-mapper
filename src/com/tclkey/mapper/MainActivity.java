@@ -57,7 +57,6 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "备份不可用，已暂停改键。请检查备份管理", Toast.LENGTH_LONG).show();
             }
         }
-        dialogs.refreshApps();
         updatePermBadge();
         updateWirelessAdbBtn();
         renderSlotList();
