@@ -44,9 +44,11 @@ python build.py apk
 python build.py unsigned
 ```
 
-- `test` 是 JVM 测试，首次运行从 Maven Central 下载并校验 Android JSON 测试依赖，不需要电视或 Android SDK。
+- `test` 是 JVM 测试，首次运行或缓存损坏时从 Maven Central 下载 Android JSON 测试依赖，校验通过后才更新缓存。无需电视或 Android SDK。
 - `apk` 生成并验签 `build/tcl-key-mapper-test.apk`，使用本地测试证书。不能用它覆盖签名不同的正式版。请勿为测试卸载正在使用的版本，以免丢失备份。
 - `unsigned` 输出对齐的未签名 APK。发布时须使用原发布证书另行签名。
+
+构建中断时，已验证的旧 APK 会留在原处。请检查本次命令是否成功退出。运行 `python -B -m unittest discover -s tests -p test_build.py -v` 可离线测试缓存修复、并行首次构建和中断恢复，仅使用临时数据。
 
 可选的界面回归使用 JDK 17、Maven 3.9 和 Robolectric，运行 `mvn -B -f tests/android/pom.xml test`。首次需从 Maven Central 和 Google Maven 下载测试框架及 Android 模拟运行库，体积较大。依赖仅用于测试，不打入 APK。用例在 Android 8.0 和 14 的模拟环境中检查方向键导航、列表复用、选择器重开、失效应用、权限与绑定保存。不会连接电视，也无法验证 TCL 固件的实际按键行为。
 

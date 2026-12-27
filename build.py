@@ -25,17 +25,27 @@ def jdk(name):
     return Path(os.environ['JAVA_HOME']) / 'bin' / name if 'JAVA_HOME' in os.environ else name
 
 
-def tests(work):
+def test_dependency(work):
     # Use the Android JSON implementation on the host, never package it into the APK.
     jar = BUILD / 'android-json.jar'
-    if not jar.is_file():
-        with urllib.request.urlopen(JSON_URL, timeout=45) as response:
-            data = response.read()
-        if hashlib.sha256(data).hexdigest() != JSON_SHA256:
-            raise ValueError('Invalid test dependency')
-        jar.write_bytes(data)
-    if hashlib.sha256(jar.read_bytes()).hexdigest() != JSON_SHA256:
-        raise ValueError('Invalid cached test dependency')
+    if jar.is_file() and hashlib.sha256(jar.read_bytes()).hexdigest() == JSON_SHA256:
+        return jar
+    candidate = work / jar.name
+    with urllib.request.urlopen(JSON_URL, timeout=45) as response:
+        candidate.write_bytes(response.read())
+    if hashlib.sha256(candidate.read_bytes()).hexdigest() != JSON_SHA256:
+        raise ValueError('Invalid test dependency')
+    try:
+        candidate.replace(jar)
+    except OSError:
+        # On Windows another build may already be using its verified copy.
+        if not jar.is_file() or hashlib.sha256(jar.read_bytes()).hexdigest() != JSON_SHA256:
+            raise
+    return jar
+
+
+def tests(work):
+    jar = test_dependency(work)
     run(jdk('javac'), '--release', '8', '-encoding', 'UTF-8', '-cp', jar, '-d', work,
         SRC / 'KeySlot.java', SRC / 'KeyConfiguration.java', SRC / 'BackupFile.java',
         SRC / 'BootPolicy.java', SRC / 'WirelessSetting.java',
@@ -43,6 +53,27 @@ def tests(work):
     for test in sorted((ROOT / 'tests').glob('*Test.java')):
         run(jdk('java'), '-ea', '-cp', os.pathsep.join(map(str, [work, jar])),
             'com.tclkey.mapper.' + test.stem)
+
+
+def local_test_key(work):
+    key = BUILD / 'test.keystore'
+    if not key.exists():
+        candidate = work / key.name
+        run(jdk('keytool'), '-genkeypair', '-noprompt', '-keystore', candidate,
+            '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey',
+            '-dname', 'CN=Android Debug,O=Android,C=US', '-keyalg', 'RSA',
+            '-keysize', '2048', '-validity', '3650')
+        # Publish a complete key without replacing one created by a concurrent
+        # build. POSIX rename would overwrite the winner; Windows rename won't.
+        try:
+            if os.name == 'nt':
+                candidate.rename(key)
+            else:
+                os.link(candidate, key)
+        except FileExistsError:
+            if not key.is_file():
+                raise
+    return key
 
 
 def apk(work, unsigned):
@@ -71,12 +102,7 @@ def apk(work, unsigned):
         dest = BUILD / 'tcl-key-mapper-unsigned.apk'
         aligned.replace(dest)
     else:
-        key = BUILD / 'test.keystore'
-        if not key.exists():
-            run(jdk('keytool'), '-genkeypair', '-noprompt', '-keystore', key,
-                '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey',
-                '-dname', 'CN=Android Debug,O=Android,C=US', '-keyalg', 'RSA',
-                '-keysize', '2048', '-validity', '3650')
+        key = local_test_key(work)
         signer = [jdk('java'), '-jar', tools / 'lib/apksigner.jar']
         signed = work / 'signed.apk'
         run(*signer, 'sign', '--ks', key, '--ks-pass', 'pass:android',
