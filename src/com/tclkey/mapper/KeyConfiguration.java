@@ -68,27 +68,47 @@ final class KeyConfiguration {
         return true;
     }
 
+    // A slot can be disabled by removing its code without deleting its JSON.
+    // Do not pin other codes in the list while the picker is open.
+    static final class SlotReview {
+        final KeySlot slot;
+        final String raw;
+        final boolean enabled;
+
+        SlotReview(Reader settings, KeySlot slot) throws JSONException {
+            this.slot = slot;
+            raw = settings.get(slot.settingKey);
+            enabled = !slot.inCustomKeyList || contains(parseList(settings.get(LIST)), Integer.toString(slot.keycode));
+        }
+
+        boolean matches(SlotReview other) {
+            return other != null && slot == other.slot && Objects.equals(raw, other.raw) && enabled == other.enabled;
+        }
+    }
+
     static Result bind(Settings settings, KeySlot slot, String binding) {
         try {
-            return bind(settings, slot, binding, settings.get(slot.settingKey));
-        } catch (RuntimeException unavailable) {
+            return bind(settings, slot, binding, new SlotReview(settings, slot));
+        } catch (JSONException | RuntimeException unavailable) {
             return Result.FAILED;
         }
     }
 
-    static Result bind(Settings settings, KeySlot slot, String binding, String expectedBinding) {
+    static Result bind(Settings settings, KeySlot slot, String binding, SlotReview reviewed) {
+        if (reviewed == null || reviewed.slot != slot) return Result.FAILED;
         Map<String, String> values = new LinkedHashMap<>();
         Map<String, String> expected = new LinkedHashMap<>();
-        expected.put(slot.settingKey, expectedBinding);
+        expected.put(slot.settingKey, reviewed.raw);
         values.put(slot.settingKey, binding);
         try {
-            if (!Objects.equals(expectedBinding, settings.get(slot.settingKey))) return Result.CONFLICT;
+            if (!Objects.equals(reviewed.raw, settings.get(slot.settingKey))) return Result.CONFLICT;
             if (slot.inCustomKeyList) {
                 String current = settings.get(LIST);
                 expected.put(LIST, current);
                 JSONArray list = parseList(current);
                 String code = Integer.toString(slot.keycode);
-                values.put(LIST, contains(list, code) ? current : list.put(code).toString());
+                if (reviewed.enabled != contains(list, code)) return Result.CONFLICT;
+                values.put(LIST, reviewed.enabled ? current : list.put(code).toString());
             }
             return applyChecked(settings, values, expected);
         } catch (JSONException | RuntimeException failure) {

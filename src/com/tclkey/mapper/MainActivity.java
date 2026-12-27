@@ -28,6 +28,7 @@ public class MainActivity extends Activity {
     private TextView wirelessAdbBtn;
     private TextView backupBtn;
     private KeySlot lastFocusedSlot = KeySlot.RED;
+    private String savedFooter;
     private MapperDialogs dialogs;
 
     @Override
@@ -36,6 +37,7 @@ public class MainActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         if (savedInstanceState != null) {
+            savedFooter = savedInstanceState.getString("focusedFooter");
             String savedKey = savedInstanceState.getString("focusedKey");
             for (KeySlot slot : KeySlot.ALL) {
                 if (slot.settingKey.equals(savedKey)) lastFocusedSlot = slot;
@@ -60,12 +62,26 @@ public class MainActivity extends Activity {
         }
         updatePermBadge();
         updateWirelessAdbBtn();
+        dialogs.dismissChangedPicker();
         renderSlotList();
+    }
+
+    private String focusedFooter() {
+        if (backupBtn.hasFocus()) return "backup";
+        if (wirelessAdbBtn.hasFocus()) return "wireless";
+        return null;
+    }
+
+    @Override
+    protected void onPause() {
+        savedFooter = focusedFooter();
+        super.onPause();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle state) {
         state.putString("focusedKey", lastFocusedSlot.settingKey);
+        state.putString("focusedFooter", savedFooter != null ? savedFooter : focusedFooter());
         super.onSaveInstanceState(state);
     }
 
@@ -81,7 +97,16 @@ public class MainActivity extends Activity {
         if (keyCode == KeyEvent.KEYCODE_MENU
                 && event.getRepeatCount() == 0
                 && !dialogs.isShowing()) {
+            View row = slotListBox.getFocusedChild();
+            if (row == null || row.getParent() != slotListBox || !(row.getTag() instanceof BindingStore.BoundInfo)) {
+                return super.onKeyDown(keyCode, event);
+            }
             BindingStore.BoundInfo info = BindingStore.readBound(this, lastFocusedSlot);
+            if (!((BindingStore.BoundInfo) row.getTag()).matches(info)) {
+                Toast.makeText(this, "绑定已改变，请核对后再测试", Toast.LENGTH_SHORT).show();
+                renderSlotList();
+                return true;
+            }
             if (info.intentUri != null && !info.intentUri.isEmpty()) {
                 Toast.makeText(this, "正在测试：" + info.label, Toast.LENGTH_SHORT).show();
                 String err = TargetCatalog.launchIntentUri(this, info.intentUri);
@@ -160,6 +185,7 @@ public class MainActivity extends Activity {
 
         // Scrollable slot list
         ScrollView scroll = new ScrollView(this);
+        scroll.setFocusable(false);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipChildren(false);
         scroll.setClipToPadding(false);
@@ -243,6 +269,8 @@ public class MainActivity extends Activity {
     }
 
     void renderSlotList(boolean returnToBackup) {
+        String footer = savedFooter != null ? savedFooter : focusedFooter();
+        savedFooter = null;
         slotListBox.removeAllViews();
         PackageManager pm = getPackageManager();
         View toFocus = null;
@@ -264,10 +292,19 @@ public class MainActivity extends Activity {
             }
         }
 
-        if (returnToBackup) {
-            backupBtn.requestFocusFromTouch();
-        } else if (toFocus != null) {
-            toFocus.requestFocus();
+        if (returnToBackup || "backup".equals(footer)) toFocus = backupBtn;
+        else if ("wireless".equals(footer)) toFocus = wirelessAdbBtn;
+        if (toFocus == null) return;
+        final View target = toFocus;
+        if (target.isAttachedToWindow()) {
+            target.requestFocusFromTouch();
+        } else {
+            // Android can restore focus to the scroll container after onResume.
+            target.post(() -> {
+                if (!isFinishing() && !isDestroyed() && target.isAttachedToWindow() && !dialogs.isShowing()) {
+                    target.requestFocusFromTouch();
+                }
+            });
         }
     }
 
@@ -288,6 +325,7 @@ public class MainActivity extends Activity {
     private View makeSlotRow(final KeySlot slot,
                              final BindingStore.BoundInfo info, PackageManager pm) {
         LinearLayout row = new LinearLayout(this);
+        row.setTag(info);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(16), dp(12), dp(18), dp(12));

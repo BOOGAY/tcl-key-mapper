@@ -17,14 +17,19 @@ final class BindingStore {
         public final String intentUri;
         public final String packageName;
         public final String detail;
-        private final String original;
+        private final KeyConfiguration.SlotReview original;
 
-        private BoundInfo(String label, String intentUri, String packageName, String detail, String original) {
+        private BoundInfo(String label, String intentUri, String packageName, String detail,
+                          KeyConfiguration.SlotReview original) {
             this.label = label;
             this.intentUri = intentUri;
             this.packageName = packageName;
             this.detail = detail;
             this.original = original;
+        }
+
+        boolean matches(BoundInfo other) {
+            return original != null && other != null && original.matches(other.original);
         }
     }
 
@@ -96,14 +101,18 @@ final class BindingStore {
     }
 
     public static BoundInfo readBound(Context ctx, KeySlot slot) {
-        String raw;
+        KeyConfiguration.SlotReview reviewed;
         try {
-            raw = Settings.Global.getString(ctx.getContentResolver(), slot.settingKey);
-        } catch (RuntimeException unavailable) {
+            reviewed = new KeyConfiguration.SlotReview(system(ctx), slot);
+        } catch (JSONException | RuntimeException unavailable) {
             return new BoundInfo("无法读取", "", "", "请检查授权后重试", null);
         }
+        String raw = reviewed.raw;
         if (raw == null || raw.trim().isEmpty()) {
-            return new BoundInfo("未设置", "", "", "点击选择绑定应用或功能", raw);
+            return new BoundInfo("未设置", "", "", "点击选择绑定应用或功能", reviewed);
+        }
+        if (!reviewed.enabled) {
+            return new BoundInfo("未启用", "", "", "已有配置但不在系统按键列表中", reviewed);
         }
         try {
             JSONObject obj = new JSONObject(raw);
@@ -115,9 +124,9 @@ final class BindingStore {
             }
             String pkg = extractPackageFromIntentUri(intentUri);
             String detail = buildDetailText(intentUri, pkg);
-            return new BoundInfo(name, intentUri, pkg, detail, raw);
+            return new BoundInfo(name, intentUri, pkg, detail, reviewed);
         } catch (Exception e) {
-            return new BoundInfo("解析异常", "", "", "原始配置无法识别，改键前请确认备份", raw);
+            return new BoundInfo("解析异常", "", "", "原始配置无法识别，改键前请确认备份", reviewed);
         }
     }
 
@@ -158,7 +167,7 @@ final class BindingStore {
 
     static KeyConfiguration.Result writeBound(Context ctx, KeySlot slot, TargetCatalog.TargetOption opt,
                                               BoundInfo displayed) {
-        if (!DeviceSettings.hasWriteSecureSettings(ctx)) return KeyConfiguration.Result.FAILED;
+        if (displayed.original == null || !DeviceSettings.hasWriteSecureSettings(ctx)) return KeyConfiguration.Result.FAILED;
         if (!ensureInitialBackup(ctx)) return KeyConfiguration.Result.BACKUP_FAILED;
         try {
             JSONObject behavior = new JSONObject();

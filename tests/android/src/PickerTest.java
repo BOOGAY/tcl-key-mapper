@@ -72,6 +72,153 @@ public class PickerTest {
         return (View) badge.getParent();
     }
 
+    private static String binding(String label) {
+        return "{\"keycodename\":\"" + label + "\",\"behavior\":[{\"intent\":\""
+                + "#Intent;action=android.settings.SETTINGS;end\"}]}";
+    }
+
+    @Test public void appListRemovalWhileChoosingDoesNotSilentlyReenableTheSlot() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            String original = binding("原目标");
+            Settings.Global.putString(host.getContentResolver(), KeySlot.BILI.settingKey, original);
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[4171,999]");
+            assertTrue(slotRow(host, KeySlot.BILI).performClick());
+            ListView list = list();
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[999]");
+            assertTrue(list.performItemClick(list.getAdapter().getView(2, null, list), 2, 0));
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("[999]", Settings.Global.getString(host.getContentResolver(), KeyConfiguration.LIST));
+            assertEquals(original, Settings.Global.getString(host.getContentResolver(), KeySlot.BILI.settingKey));
+            assertTrue(ShadowToast.getTextOfLatestToast().toString().contains("已改变"));
+            assertEquals("", BindingStore.readBound(host, KeySlot.BILI).intentUri);
+            assertNotNull(find(slotRow(host, KeySlot.BILI), "未启用"));
+        }
+    }
+
+    @Test public void changesToOtherListEntriesAreKeptAndDoNotBlockAnIntentionalBinding() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            Settings.Global.putString(host.getContentResolver(), KeySlot.BILI.settingKey, binding("旧目标"));
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[999]");
+            assertTrue(slotRow(host, KeySlot.BILI).performClick());
+            ListView list = list();
+            assertTrue(list.getItemAtPosition(1) instanceof TargetCatalog.TargetOption);
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[999,888]");
+            assertTrue(list.performItemClick(list.getAdapter().getView(1, null, list), 1, 0));
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("[999,888,\"4171\"]", Settings.Global.getString(host.getContentResolver(), KeyConfiguration.LIST));
+            assertFalse(BindingStore.readBound(host, KeySlot.BILI).intentUri.isEmpty());
+        }
+    }
+
+    @Test public void cancellingPickerRefreshesTheLabelAfterAnExternalEdit() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            assertTrue(slotRow(host, KeySlot.GREEN).performClick());
+            Settings.Global.putString(host.getContentResolver(), KeySlot.GREEN.settingKey, binding("其他目标"));
+            ShadowAlertDialog.getLatestAlertDialog().cancel();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertNotNull(find(slotRow(host, KeySlot.GREEN), "其他目标"));
+        }
+    }
+
+    @Test public void stalePickerIsDroppedWhenAnOverlayOnlyPausesTheHost() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            assertTrue(slotRow(host, KeySlot.RED).performClick());
+            AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+            activity.pause();
+            Settings.Global.putString(host.getContentResolver(), KeySlot.RED.settingKey, binding("外部修改"));
+            activity.resume().visible();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(dialog.isShowing());
+            assertNotNull(find(slotRow(host, KeySlot.RED), "外部修改"));
+        }
+    }
+
+    @Test public void footerFocusSurvivesResumeAndRecreation() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            View backup = find(activity.get().getWindow().getDecorView(), "备份管理");
+            assertTrue(backup.requestFocusFromTouch());
+            activity.pause().resume().visible();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(backup.hasFocus());
+            activity.recreate();
+            shadowOf(Looper.getMainLooper()).idle();
+            View root = activity.get().getWindow().getDecorView();
+            assertTrue("Expected backup after recreation, focus=" + root.findFocus(), find(root, "备份管理").hasFocus());
+        }
+    }
+
+    @Test public void focusReturnsToTheExactKeyAfterRecreation() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(slotRow(activity.get(), KeySlot.RED).hasFocus());
+            assertTrue(slotRow(activity.get(), KeySlot.IQIYI).requestFocusFromTouch());
+            activity.recreate();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(slotRow(activity.get(), KeySlot.IQIYI).hasFocus());
+        }
+    }
+
+    @Test public void menuTestsOnlyTheDisplayedFocusedRow() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            assertTrue(slotRow(host, KeySlot.RED).requestFocusFromTouch());
+            assertTrue(slotRow(host, KeySlot.RED).hasFocus());
+            Settings.Global.putString(host.getContentResolver(), KeySlot.RED.settingKey, binding("外部修改"));
+            KeyEvent menu = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU);
+            assertTrue(host.onKeyDown(KeyEvent.KEYCODE_MENU, menu));
+            assertNotNull(find(slotRow(host, KeySlot.RED), "外部修改"));
+            assertNull(shadowOf(host).getNextStartedActivity());
+            assertTrue(slotRow(host, KeySlot.RED).requestFocusFromTouch());
+            host.onKeyDown(KeyEvent.KEYCODE_MENU, new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU, 1));
+            assertNull(shadowOf(host).getNextStartedActivity());
+            assertTrue(host.onKeyDown(KeyEvent.KEYCODE_MENU, menu));
+            assertEquals(Settings.ACTION_SETTINGS, shadowOf(host).getNextStartedActivity().getAction());
+            assertTrue(find(host.getWindow().getDecorView(), "备份管理").requestFocusFromTouch());
+            ShadowToast.reset();
+            host.onKeyDown(KeyEvent.KEYCODE_MENU, menu);
+            assertNull(ShadowToast.getTextOfLatestToast());
+            assertNull(shadowOf(host).getNextStartedActivity());
+        }
+    }
+
+    @Test public void wirelessControlRetainsFocusAcrossRecreationEvenWhenLabelChanges() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            shadowOf(Looper.getMainLooper()).idle();
+            MainActivity host = activity.get();
+            Settings.Global.putString(host.getContentResolver(), WirelessSetting.WIFI, "0");
+            host.updateWirelessAdbBtn();
+            View button = find(host.getWindow().getDecorView(), "无线调试: 待开机自启");
+            assertTrue(button.requestFocusFromTouch());
+            Settings.Global.putString(host.getContentResolver(), WirelessSetting.WIFI, "1");
+            activity.recreate();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(find(activity.get().getWindow().getDecorView(), "无线调试: 开机常开").hasFocus());
+        }
+    }
+
+    @Test public void unchangedPickerSurvivesBriefPauseAndTracksOnlyItsOwnSlot() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            assertTrue(slotRow(host, KeySlot.BILI).requestFocusFromTouch());
+            assertTrue(slotRow(host, KeySlot.BILI).performClick());
+            AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+            activity.pause();
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[999,4176]");
+            activity.resume().visible();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(dialog.isShowing());
+            dialog.cancel();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(slotRow(host, KeySlot.BILI).hasFocus());
+        }
+    }
+
     @Test public void stoppingHostClosesPickerAndRestoresRemoteFocus() {
         try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity host = activity.get();

@@ -38,6 +38,8 @@ final class MapperDialogs {
     private final List<TargetCatalog.TargetOption> cachedPresets = TargetCatalog.buildPresets();
     private final AppSource source;
     private AlertDialog activeDialog;
+    private KeySlot pickerSlot;
+    private BindingStore.BoundInfo pickerBinding;
 
     MapperDialogs(MainActivity host) { this(host, TargetCatalog::loadInstalledApps); }
 
@@ -51,6 +53,15 @@ final class MapperDialogs {
     void dismiss() {
         if (activeDialog != null) activeDialog.dismiss();
         activeDialog = null;
+        pickerSlot = null;
+        pickerBinding = null;
+    }
+
+    void dismissChangedPicker() {
+        if (isShowing() && pickerSlot != null && !pickerBinding.matches(BindingStore.readBound(host, pickerSlot))) {
+            dismiss();
+            Toast.makeText(host, "绑定已改变，请重新选择按键", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private int dp(int value) { return host.dp(value); }
@@ -61,9 +72,15 @@ final class MapperDialogs {
 
     private AlertDialog track(AlertDialog dialog, Runnable cleanup) {
         activeDialog = dialog;
+        pickerSlot = null;
+        pickerBinding = null;
         dialog.setOnDismissListener(d -> {
             if (cleanup != null) cleanup.run();
-            if (activeDialog == dialog) activeDialog = null;
+            if (activeDialog == dialog) {
+                activeDialog = null;
+                pickerSlot = null;
+                pickerBinding = null;
+            }
         });
         return dialog;
     }
@@ -147,6 +164,13 @@ final class MapperDialogs {
         InstalledApps apps = new InstalledApps(dialog, slot, current);
         list.setAdapter(apps);
         track(dialog, apps::close);
+        pickerSlot = slot;
+        pickerBinding = current;
+        dialog.setOnCancelListener(d -> {
+            if (activeDialog == dialog && !current.matches(BindingStore.readBound(host, slot))) {
+                host.renderSlotList();
+            }
+        });
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (activeDialog != dialog || !dialog.isShowing()) return;
             Object item = parent.getItemAtPosition(position);
@@ -172,7 +196,7 @@ final class MapperDialogs {
 
     private void testCurrent(KeySlot slot, BindingStore.BoundInfo current) {
         BindingStore.BoundInfo latest = BindingStore.readBound(host, slot);
-        if (!current.intentUri.equals(latest.intentUri)) {
+        if (!current.matches(latest)) {
             Toast.makeText(host, "绑定已改变，请重新选择按键", Toast.LENGTH_SHORT).show();
             host.renderSlotList();
             return;
@@ -350,6 +374,7 @@ final class MapperDialogs {
         }
         if (!TargetCatalog.stillAvailable(host.getPackageManager(), opt)) {
             dialog.dismiss();
+            host.renderSlotList();
             Toast.makeText(host, "该应用已不可用，请重新选择", Toast.LENGTH_LONG).show();
             return;
         }

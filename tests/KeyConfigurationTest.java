@@ -26,7 +26,7 @@ public final class KeyConfigurationTest {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         Fake tv = new Fake();
         tv.values.put(RED, "old");
         Map<String, String> saved = snapshot(tv);
@@ -35,11 +35,18 @@ public final class KeyConfigurationTest {
         assert "[\"4171\"]".equals(tv.get(LIST));
         assert bind(tv, KeySlot.BILI, "app") == Result.OK && tv.writes == 2;
         assert bind(tv, KeySlot.RED, "new") == Result.OK;
+        SlotReview appReview = new SlotReview(tv, KeySlot.BILI);
+        SlotReview redReview = new SlotReview(tv, KeySlot.RED);
         assert restore(tv, saved::get) == Result.OK;
         assert "old".equals(tv.get(RED)) && tv.get(APP) == null && tv.get(LIST) == null;
         int writesBeforeConflict = tv.writes;
-        assert bind(tv, KeySlot.RED, "stale", "different") == Result.CONFLICT;
-        assert bind(tv, KeySlot.BILI, "stale", "already removed") == Result.CONFLICT;
+        assert bind(tv, KeySlot.RED, "stale", redReview) == Result.CONFLICT;
+        assert bind(tv, KeySlot.BILI, "stale", appReview) == Result.CONFLICT;
+        SlotReview disabled = new SlotReview(tv, KeySlot.BILI);
+        tv.values.put(LIST, "[4171]");
+        assert bind(tv, KeySlot.BILI, "stale", disabled) == Result.CONFLICT;
+        assert bind(tv, KeySlot.IQIYI, "wrong slot", disabled) == Result.FAILED;
+        assert bind(tv, KeySlot.BILI, "no review", null) == Result.FAILED;
         assert tv.writes == writesBeforeConflict;
         tv.values.put(LIST, "[4171, 123]");
         Map<String, String> noChange = snapshot(tv);
