@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
         }
         updatePermBadge();
         updateWirelessAdbBtn();
-        dialogs.dismissChangedPicker();
+        dialogs.dismissStaleDialog();
         renderSlotList();
     }
 
@@ -419,7 +419,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 lastFocusedSlot = slot;
-                dialogs.openPickerDialog(slot);
+                dialogs.openPickerDialog(slot, info);
             }
         });
         return row;

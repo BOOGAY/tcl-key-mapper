@@ -112,6 +112,26 @@ public class BackupDialogTest {
         return menu;
     }
 
+    @Test public void wirelessMenuSurvivesOnlyUnchangedBriefPauses() {
+        put(WirelessSetting.WIFI, "0");
+        assertTrue(DeviceSettings.setAutoWirelessAdbOnBoot(host, false));
+        AlertDialog menu = wirelessMenu();
+        activity.pause().resume().visible();
+        idle();
+        assertTrue(menu.isShowing());
+        activity.pause();
+        assertTrue(DeviceSettings.setAutoWirelessAdbOnBoot(host, true));
+        activity.resume().visible();
+        idle();
+        assertFalse(menu.isShowing());
+        assertNotNull(find(wirelessMenu().getWindow().getDecorView(), "开机自动保持无线调试：已开启"));
+        activity.pause();
+        put(WirelessSetting.WIFI, "1");
+        activity.resume().visible();
+        idle();
+        assertFalse(ShadowAlertDialog.getLatestAlertDialog().isShowing());
+    }
+
     @Test public void wirelessFlagAloneDoesNotClaimBothSwitchesAreOn() {
         put(WirelessSetting.WIFI, "1");
         put(Settings.Global.ADB_ENABLED, "0");

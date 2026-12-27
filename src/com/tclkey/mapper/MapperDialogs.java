@@ -28,6 +28,7 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Supplier;
 
 /** Short-lived dialogs share one host. The activity owns focus and the remote view. */
 final class MapperDialogs {
@@ -39,8 +40,7 @@ final class MapperDialogs {
     private final List<TargetCatalog.TargetOption> cachedPresets = TargetCatalog.buildPresets();
     private final AppSource source;
     private AlertDialog activeDialog;
-    private KeySlot pickerSlot;
-    private BindingStore.BoundInfo pickerBinding;
+    private Supplier<String> resumeWarning;
 
     MapperDialogs(MainActivity host) { this(host, TargetCatalog::loadInstalledApps); }
 
@@ -54,14 +54,15 @@ final class MapperDialogs {
     void dismiss() {
         if (activeDialog != null) activeDialog.dismiss();
         activeDialog = null;
-        pickerSlot = null;
-        pickerBinding = null;
+        resumeWarning = null;
     }
 
-    void dismissChangedPicker() {
-        if (isShowing() && pickerSlot != null && !pickerBinding.matches(BindingStore.readBound(host, pickerSlot))) {
+    void dismissStaleDialog() {
+        if (!isShowing() || resumeWarning == null) return;
+        String warning = resumeWarning.get();
+        if (warning != null) {
             dismiss();
-            Toast.makeText(host, "绑定已改变，请重新选择按键", Toast.LENGTH_SHORT).show();
+            Toast.makeText(host, warning, Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -73,14 +74,12 @@ final class MapperDialogs {
 
     private AlertDialog track(AlertDialog dialog, Runnable cleanup) {
         activeDialog = dialog;
-        pickerSlot = null;
-        pickerBinding = null;
+        resumeWarning = null;
         dialog.setOnDismissListener(d -> {
             if (cleanup != null) cleanup.run();
             if (activeDialog == dialog) {
                 activeDialog = null;
-                pickerSlot = null;
-                pickerBinding = null;
+                resumeWarning = null;
             }
         });
         return dialog;
@@ -116,8 +115,15 @@ final class MapperDialogs {
     }
 
     void openPickerDialog(final KeySlot slot) {
+        openPickerDialog(slot, null);
+    }
+
+    void openPickerDialog(final KeySlot slot, BindingStore.BoundInfo displayed) {
         if (isShowing()) return;
         BindingStore.BoundInfo current = BindingStore.readBound(host, slot);
+        // Changes since the row was rendered also matter if the user leaves
+        // via Back or the test action without committing a new binding.
+        if (displayed != null && !displayed.matches(current)) host.renderSlotList();
         LinearLayout container = new LinearLayout(host);
         container.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable dlgBg = new GradientDrawable();
@@ -187,8 +193,8 @@ final class MapperDialogs {
         InstalledApps apps = new InstalledApps(dialog, slot, current);
         list.setAdapter(apps);
         track(dialog, apps::close);
-        pickerSlot = slot;
-        pickerBinding = current;
+        resumeWarning = () -> current.matches(BindingStore.readBound(host, slot))
+                ? null : "绑定已改变，请重新选择按键";
         dialog.setOnCancelListener(d -> {
             if (activeDialog == dialog && !current.matches(BindingStore.readBound(host, slot))) {
                 host.renderSlotList();
@@ -444,6 +450,9 @@ final class MapperDialogs {
 
         final AlertDialog dialog = createDialog(container);
 
+        resumeWarning = () -> status == DeviceSettings.wirelessStatus(host)
+                && autoBoot.equals(DeviceSettings.isAutoWirelessAdbOnBoot(host))
+                ? null : "无线调试设置已变更，请重新确认";
         View toggleNowRow = makePickerRow(
                 currentlyOn ? "关闭无线调试" : "立即开启无线调试",
                 currentlyOn ? "断开无线 ADB 连接，保留调试总开关和开机自启设置" : "同时开启调试总开关，请仅在可信网络使用",

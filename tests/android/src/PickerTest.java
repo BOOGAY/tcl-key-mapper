@@ -117,6 +117,21 @@ public class PickerTest {
         }
     }
 
+    @Test public void cancellingPickerRefreshesAnEditThatPredatesOpeningIt() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            shadowOf(Looper.getMainLooper()).idle();
+            View green = slotRow(host, KeySlot.GREEN);
+            assertTrue(green.requestFocusFromTouch());
+            Settings.Global.putString(host.getContentResolver(), KeySlot.GREEN.settingKey, binding("打开前改键"));
+            assertTrue(green.performClick());
+            ShadowAlertDialog.getLatestAlertDialog().cancel();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertNotNull(find(slotRow(host, KeySlot.GREEN), "打开前改键"));
+            assertTrue(slotRow(host, KeySlot.GREEN).hasFocus());
+        }
+    }
+
     @Test public void cancellingPickerRefreshesTheLabelAfterAnExternalEdit() {
         try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity host = activity.get();
