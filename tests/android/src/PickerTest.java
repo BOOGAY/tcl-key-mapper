@@ -2,6 +2,9 @@ package com.tclkey.mapper;
 
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.KeyEvent;
@@ -265,6 +268,73 @@ public class PickerTest {
             View badge = find(row, "当前绑定");
             assertTrue(badge == null || badge.getVisibility() != View.VISIBLE);
         }
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    public void compactPickerKeepsEveryFocusedRowVisible() throws Exception {
+        RuntimeEnvironment.setFontScale(1.3f);
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            MapperDialogs dialogs = new MapperDialogs(host, app ->
+                    new TargetCatalog.AppList(Collections.nCopies(6, TargetCatalog.buildPresets().get(0)), false));
+            dialogs.openPickerDialog(KeySlot.RED);
+            ListView choices = list();
+            await(() -> choices.getCount() > choices.getHeaderViewsCount());
+            ViewGroup content = (ViewGroup) choices.getParent();
+            TextView summary = (TextView) content.getChildAt(1);
+            summary.setText("当前绑定：" + String.join("", Collections.nCopies(100, "超长应用名称和详细描述")));
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(choices.requestFocusFromTouch());
+            Rect visible = new Rect();
+            assertTrue(choices.getGlobalVisibleRect(visible));
+            assertEquals("the entire list must be visible", choices.getHeight(), visible.height());
+            assertTrue("leave room for the header and TV edge insets", choices.getHeight() < host.dp(320));
+            assertTrue("reserve at least one row", choices.getHeight() >= host.dp(70));
+            assertTrue(summary.getLineCount() <= 2);
+            int first = choices.getSelectedItemPosition();
+            for (int i = 0; i < choices.getCount() * 2; i++) {
+                View selected = choices.getSelectedView();
+                assertNotNull(selected);
+                assertTrue(selected.getGlobalVisibleRect(visible));
+                assertEquals("clipped selection at " + choices.getSelectedItemPosition(), selected.getHeight(), visible.height());
+                if (choices.getSelectedItemPosition() == choices.getCount() - 1) break;
+                press(choices, KeyEvent.KEYCODE_DPAD_DOWN);
+            }
+            assertEquals(choices.getCount() - 1, choices.getSelectedItemPosition());
+            for (int i = 0; i < choices.getCount() * 2 && choices.getSelectedItemPosition() > first; i++) {
+                press(choices, KeyEvent.KEYCODE_DPAD_UP);
+                View selected = choices.getSelectedView();
+                assertNotNull(selected);
+                assertTrue(selected.getGlobalVisibleRect(visible));
+                assertEquals("clipped return at " + choices.getSelectedItemPosition(), selected.getHeight(), visible.height());
+            }
+            assertEquals(first, choices.getSelectedItemPosition());
+            dialogs.dismiss();
+        } finally {
+            RuntimeEnvironment.setFontScale(1f);
+        }
+    }
+
+    @Test public void remoteCaptionFitsAndPreservesTheFullAccessibleName() {
+        RemoteCanvasView remote = new RemoteCanvasView(RuntimeEnvironment.getApplication());
+        String label = String.join("", Collections.nCopies(80, "非常长的应用名称"));
+        remote.setActiveSlot(KeySlot.BLUE, label);
+        remote.layout(0, 0, 200, 310);
+        AtomicBoolean drawn = new AtomicBoolean();
+        remote.draw(new Canvas() {
+            @Override public void drawText(String text, float x, float y, Paint paint) {
+                if (!text.startsWith("当前选中")) return;
+                drawn.set(true);
+                float half = paint.measureText(text) / 2f;
+                assertTrue("label exceeds left edge", x - half >= 0);
+                assertTrue("label exceeds right edge", x + half <= remote.getWidth());
+                // Legacy Robolectric's ShadowTextUtils clips without drawing
+                // the ellipsis glyph. Verify the width and retained prefix.
+                assertTrue(text.length() < label.length());
+            }
+        });
+        assertTrue(drawn.get());
+        assertTrue(remote.getContentDescription().toString().contains(label));
     }
 
     @Test public void pickerOpensWithNoWritePermission() {

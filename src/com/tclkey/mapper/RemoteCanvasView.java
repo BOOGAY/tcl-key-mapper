@@ -9,6 +9,8 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.view.View;
 
 /**
@@ -19,10 +21,11 @@ public class RemoteCanvasView extends View {
 
     private KeySlot activeSlot = KeySlot.RED;
     private String activeLabel = "";
+    private String fittedLabel;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Path path = new Path();
 
@@ -37,8 +40,16 @@ public class RemoteCanvasView extends View {
 
     public void setActiveSlot(KeySlot slot, String label) {
         this.activeSlot = slot;
-        this.activeLabel = (label != null) ? label : "";
+        activeLabel = TextUtils.isEmpty(label) ? "" : "当前选中 · " + label;
+        fittedLabel = null;
+        setContentDescription(activeLabel.isEmpty() ? null : activeLabel);
         invalidate();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w, h, oldW, oldH);
+        fittedLabel = null;
     }
 
     @Override
@@ -246,7 +257,11 @@ public class RemoteCanvasView extends View {
             textPaint.setColor(0xFFDCE6F2);
             textPaint.setTextSize(Math.max(16f, bodyW * 0.115f));
             textPaint.setFakeBoldText(false);
-            c.drawText("当前选中 · " + activeLabel, cx, bottom + Math.min(h * 0.052f, 30f), textPaint);
+            if (fittedLabel == null) {
+                float available = 2f * Math.min(cx, w - cx);
+                fittedLabel = TextUtils.ellipsize(activeLabel, textPaint, available, TextUtils.TruncateAt.END).toString();
+            }
+            c.drawText(fittedLabel, cx, bottom + Math.min(h * 0.052f, 30f), textPaint);
         }
     }
 

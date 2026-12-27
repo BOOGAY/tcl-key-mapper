@@ -10,6 +10,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -94,7 +95,9 @@ final class MapperDialogs {
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-            dialog.getWindow().setLayout(dp(width), ViewGroup.LayoutParams.WRAP_CONTENT);
+            int screen = host.getResources().getConfiguration().screenWidthDp;
+            int available = screen > 32 ? Math.min(width, screen - 32) : width;
+            dialog.getWindow().setLayout(dp(available), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
     }
 
@@ -135,14 +138,34 @@ final class MapperDialogs {
         curLine.setText("当前绑定：" + current.label + "  ·  " + current.detail);
         curLine.setTextColor(0xFF8B99AE);
         curLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        curLine.setMaxLines(2);
+        curLine.setEllipsize(TextUtils.TruncateAt.END);
         curLine.setPadding(0, dp(4), 0, dp(14));
         container.addView(curLine);
 
-        ListView list = new ListView(host);
+        ListView list = new ListView(host) {
+            @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+                boolean handled = super.onKeyDown(keyCode, event);
+                if (handled && (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_UP)) {
+                    // ListView caps a single arrow scroll to a fraction of its
+                    // height. Large text can leave part of the new row clipped.
+                    View selected = getSelectedView();
+                    if (selected != null && selected.getHeight() <= getHeight()) {
+                        int above = selected.getTop() - getListPaddingTop();
+                        int below = selected.getBottom() - (getHeight() - getListPaddingBottom());
+                        if (above < 0) scrollListBy(above);
+                        else if (below > 0) scrollListBy(below);
+                    }
+                }
+                return handled;
+            }
+        };
         list.setDivider(null);
         list.setDividerHeight(dp(6));
         list.setSelector(android.R.color.transparent);
-        container.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
+        // A positive weight lets the list absorb a height deficit after the
+        // title and current binding have been measured at the user's font size.
+        container.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360), 1f));
 
         boolean canTest = current.intentUri != null && !current.intentUri.isEmpty();
         if (canTest) {
