@@ -55,7 +55,6 @@ public class MainActivity extends Activity {
                 if (BindingStore.cleanupLegacy(this) != KeyConfiguration.Result.OK) {
                     Toast.makeText(this, "旧按键清理未完成，请检查当前按键配置", Toast.LENGTH_LONG).show();
                 }
-                DeviceSettings.cleanupLegacyService(this);
             } else {
                 Toast.makeText(this, "备份不可用，已暂停改键。请检查备份管理", Toast.LENGTH_LONG).show();
             }

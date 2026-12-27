@@ -94,6 +94,65 @@ public class BackupDialogTest {
         idle();
     }
 
+    @Test public void resumeDoesNotEditAccessibilityServicesOutsideTheBackup() {
+        String list = "reader/.Voice:com.tclkey.mapper/.Unknown:another/.Service";
+        assertTrue(Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, list));
+        assertTrue(Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1));
+        activity.pause().resume();
+        idle();
+        assertEquals(list, Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES));
+        assertEquals(1, Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0));
+    }
+
+    private AlertDialog wirelessMenu() {
+        host.updateWirelessAdbBtn();
+        click(host.getWindow().getDecorView(), "无线调试:");
+        AlertDialog menu = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(menu.isShowing());
+        return menu;
+    }
+
+    @Test public void repeatedWirelessShortcutCannotOrphanAMenuOrConfirmation() {
+        put(WirelessSetting.WIFI, "1");
+        AlertDialog menu = wirelessMenu();
+        assertSame(menu, wirelessMenu());
+        click(menu.getWindow().getDecorView(), "关闭无线调试");
+        AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(menu, confirm);
+        assertSame(confirm, wirelessMenu());
+        activity.pause().stop();
+        idle();
+        assertFalse(confirm.isShowing());
+        assertFalse(menu.isShowing());
+        assertEquals("1", Settings.Global.getString(resolver, WirelessSetting.WIFI));
+    }
+
+    @Test public void wirelessToggleExplainsAndPreservesMasterAndStartupPreferenceOnDisable() {
+        put(WirelessSetting.WIFI, "0");
+        put(Settings.Global.ADB_ENABLED, "0");
+        View menu = wirelessMenu().getWindow().getDecorView();
+        assertNotNull(find(menu, "调试总开关"));
+        click(menu, "立即开启无线调试");
+        assertEquals("1", Settings.Global.getString(resolver, Settings.Global.ADB_ENABLED));
+        assertEquals("1", Settings.Global.getString(resolver, WirelessSetting.WIFI));
+        click(wirelessMenu().getWindow().getDecorView(), "关闭无线调试");
+        AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(find(confirm.getWindow().getDecorView(), "开机自启"));
+        accept(confirm);
+        assertEquals("0", Settings.Global.getString(resolver, WirelessSetting.WIFI));
+        assertEquals("1", Settings.Global.getString(resolver, Settings.Global.ADB_ENABLED));
+        assertEquals(Boolean.TRUE, DeviceSettings.isAutoWirelessAdbOnBoot(host));
+    }
+
+    @Test public void revokedPermissionWhileConfirmingWirelessDisableDoesNotWrite() {
+        put(WirelessSetting.WIFI, "1");
+        click(wirelessMenu().getWindow().getDecorView(), "关闭无线调试");
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        accept(ShadowAlertDialog.getLatestAlertDialog());
+        assertEquals("1", Settings.Global.getString(resolver, WirelessSetting.WIFI));
+        assertTrue(ShadowToast.getTextOfLatestToast().contains("未能确认关闭"));
+    }
+
     @Test public void saveAndRestoreAllFiveSlotsAndPreserveUnmanagedChanges() {
         for (KeySlot slot : KeySlot.ALL) put(slot.settingKey, slot == KeySlot.GREEN ? null : slot.title);
         Map<String, String> saved = keys();

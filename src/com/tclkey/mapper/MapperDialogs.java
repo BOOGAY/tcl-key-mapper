@@ -384,6 +384,7 @@ final class MapperDialogs {
     }
 
     void openWirelessAdbDialog() {
+        if (isShowing()) return;
         LinearLayout container = new LinearLayout(host);
         container.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable dlgBg = new GradientDrawable();
@@ -419,7 +420,7 @@ final class MapperDialogs {
 
         View toggleNowRow = makePickerRow(
                 currentlyOn ? "关闭无线调试" : "立即开启无线调试",
-                currentlyOn ? "关闭后将断开当前 ADB 连接" : "立即启用 ADB 无线调试端口",
+                currentlyOn ? "断开无线 ADB 连接，保留调试总开关和开机自启设置" : "同时开启调试总开关，请仅在可信网络使用",
                 null,
                 currentlyOn ? 0xFFFF6B6B : 0xFF3FD070,
                 currentlyOn);
@@ -434,7 +435,7 @@ final class MapperDialogs {
 
         View bootRow = makePickerRow(
                 autoBoot ? "开机自动保持无线调试：已开启" : "开机自动保持无线调试：已关闭",
-                "电视重启联网后自动恢复无线调试，执行完即退出零后台",
+                "启用后，开机联网时会尝试打开调试总开关和无线调试",
                 null,
                 0xFF4DA3FF,
                 autoBoot);
@@ -478,7 +479,7 @@ final class MapperDialogs {
         }
         AlertDialog confirm = new AlertDialog.Builder(host)
                 .setTitle("确认关闭无线调试？")
-                .setMessage("关闭后将断开当前 ADB 连接，后续如需再连需在本机或电视设置里重新开启。")
+                .setMessage("无线 ADB 连接将断开。调试总开关和开机自启设置保持不变。若已开启自启，电视重启联网后会尝试恢复无线调试。")
                 .setPositiveButton("确认关闭", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
