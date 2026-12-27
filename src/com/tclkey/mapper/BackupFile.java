@@ -6,7 +6,10 @@ import org.json.JSONTokener;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -41,26 +44,37 @@ final class BackupFile {
                     .put("bindings", data).toString().getBytes(StandardCharsets.UTF_8);
         }
 
-        static Snapshot decode(byte[] bytes) throws JSONException {
-            JSONTokener input = new JSONTokener(new String(bytes, StandardCharsets.UTF_8));
+        static Snapshot decode(byte[] bytes) throws JSONException, CharacterCodingException {
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            // Android JSONTokener uses NUL as its end-of-input sentinel.
+            if (text.indexOf('\0') >= 0) throw new JSONException("Unexpected NUL in backup");
+            JSONTokener input = new JSONTokener(text);
             Object parsed = input.nextValue();
             if (!(parsed instanceof JSONObject) || input.nextClean() != 0) {
                 throw new JSONException("Invalid snapshot");
             }
             JSONObject root = (JSONObject) parsed;
-            if (root.getInt("version") != 2) throw new JSONException("Unsupported snapshot version");
+            Object version = root.get("version");
+            if (!Integer.valueOf(2).equals(version) && !Long.valueOf(2).equals(version)) {
+                throw new JSONException("Unsupported snapshot version");
+            }
+            Object time = root.get("time");
+            if (!(time instanceof Long || time instanceof Integer) || ((Number) time).longValue() <= 0) {
+                throw new JSONException("Invalid backup timestamp");
+            }
             JSONObject data = root.getJSONObject("bindings");
             Map<String, String> values = new LinkedHashMap<>();
             for (KeySlot slot : KeySlot.ALL) readValue(data, values, slot.settingKey);
             readValue(data, values, KeyConfiguration.LIST);
-            return new Snapshot(root.getLong("time"), values::get);
+            return new Snapshot(((Number) time).longValue(), values::get);
         }
 
         private static void readValue(JSONObject data, Map<String, String> values, String key)
                 throws JSONException {
             // A missing property means corruption. Only an explicit null clears a binding.
             Object value = data.get(key);
-            if (value != JSONObject.NULL && !(value instanceof String)) {
+            if (value != JSONObject.NULL && (!(value instanceof String)
+                    || !StandardCharsets.UTF_8.newEncoder().canEncode((String) value))) {
                 throw new JSONException("Invalid snapshot field " + key);
             }
             values.put(key, value == JSONObject.NULL ? null : (String) value);
@@ -68,18 +82,34 @@ final class BackupFile {
     }
 
     private final Path path;
+    private final Path initialized;
     private final Legacy legacy;
 
     BackupFile(Path directory, Legacy legacy) {
         path = directory.resolve("tcl-key-backup-v2.json");
+        initialized = directory.resolve("tcl-key-backup-v2.initialized");
         this.legacy = legacy;
     }
 
     Snapshot read() throws IOException, JSONException {
+        byte[] bytes;
         try {
-            return Snapshot.decode(Files.readAllBytes(path));
+            bytes = Files.readAllBytes(path);
         } catch (NoSuchFileException missing) {
+            if (!Files.notExists(initialized)) throw missing;
             return legacy.read();
+        }
+        // A v2 created by an earlier build supersedes v1 even if it is corrupt.
+        markInitialized();
+        return Snapshot.decode(bytes);
+    }
+
+    private void markInitialized() throws IOException {
+        if (Files.isRegularFile(initialized)) return;
+        try {
+            Files.createFile(initialized);
+        } catch (FileAlreadyExistsException collision) {
+            if (!Files.isRegularFile(initialized)) throw collision;
         }
     }
 
@@ -105,6 +135,9 @@ final class BackupFile {
                 Snapshot check = Snapshot.decode(Files.readAllBytes(tmp));
                 if (check.timestamp != snapshot.timestamp || !check.values.equals(snapshot.values)) return false;
                 Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                // Publishing the marker before the first rename would strand v1
+                // after an interrupted save. A later read also repairs the marker.
+                try { markInitialized(); } catch (IOException | SecurityException ignored) {}
                 return true;
             } finally {
                 // A cleanup error after a successful rename must not report a failed save.

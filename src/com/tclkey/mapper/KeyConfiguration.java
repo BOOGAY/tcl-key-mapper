@@ -158,8 +158,8 @@ final class KeyConfiguration {
     }
 
     // Settings.Global has no multi-key transaction. Verify every write and unwind in reverse.
-    private static Result applyChecked(Settings settings, Map<String, String> desired,
-                                       Map<String, String> original) {
+    static Result applyChecked(Settings settings, Map<String, String> desired,
+                               Map<String, String> original) {
         List<String> attempted = new ArrayList<>();
         try {
             for (Map.Entry<String, String> entry : desired.entrySet()) {

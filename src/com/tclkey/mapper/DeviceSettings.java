@@ -9,6 +9,7 @@ import java.util.List;
 
 final class DeviceSettings {
     static final String BACKUP_PREFS = "tcl_key_backup_v1";
+    static final BootPolicy BOOT = new BootPolicy();
 
     public static boolean hasWriteSecureSettings(Context ctx) {
         return ctx.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS)
@@ -37,30 +38,57 @@ final class DeviceSettings {
         }
     }
 
-    public static boolean isAutoWirelessAdbOnBoot(Context ctx) {
-        return ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE)
-                .getBoolean("auto_adb_wifi_on_boot", true);
+    static Boolean isAutoWirelessAdbOnBoot(Context ctx) {
+        try {
+            return ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean("auto_adb_wifi_on_boot", true);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
     }
 
-    public static void setAutoWirelessAdbOnBoot(Context ctx, boolean enabled) {
-        ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("auto_adb_wifi_on_boot", enabled)
-                .apply();
+    static boolean bootAllowed(Context ctx) {
+        return Boolean.TRUE.equals(isAutoWirelessAdbOnBoot(ctx)) && hasWriteSecureSettings(ctx);
     }
 
-    public static boolean isWirelessAdbEnabled(Context ctx) {
-        return Settings.Global.getInt(ctx.getContentResolver(), "adb_wifi_enabled", 0) == 1;
+    static boolean setAutoWirelessAdbOnBoot(Context ctx, boolean enabled) {
+        synchronized (BOOT) {
+            BOOT.cancel();
+            try {
+                Boolean current = isAutoWirelessAdbOnBoot(ctx);
+                if (current == null || current == enabled) return false;
+                return ctx.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE).edit()
+                        .putBoolean("auto_adb_wifi_on_boot", enabled).commit();
+            } catch (RuntimeException unavailable) {
+                return false;
+            }
+        }
     }
 
-    public static boolean setWirelessAdbEnabled(Context ctx, boolean enabled) {
+    static Boolean isWirelessAdbEnabled(Context ctx) {
+        try {
+            return WirelessSetting.state(Settings.Global.getString(ctx.getContentResolver(), WirelessSetting.WIFI));
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    static boolean setWirelessAdbEnabled(Context ctx, boolean enabled) {
+        synchronized (BOOT) {
+            BOOT.cancel();
+            return changeWirelessSetting(ctx, enabled);
+        }
+    }
+
+    static boolean restoreWirelessSetting(Context ctx) {
+        return bootAllowed(ctx) && changeWirelessSetting(ctx, true);
+    }
+
+    private static boolean changeWirelessSetting(Context ctx, boolean enabled) {
         if (!hasWriteSecureSettings(ctx)) return false;
         try {
-            ContentResolver cr = ctx.getContentResolver();
-            if (enabled) {
-                Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1);
-            }
-            return Settings.Global.putInt(cr, "adb_wifi_enabled", enabled ? 1 : 0);
+            return WirelessSetting.change(BindingStore.system(ctx), Settings.Global.ADB_ENABLED, enabled)
+                    == KeyConfiguration.Result.OK;
         } catch (Exception e) {
             return false;
         }

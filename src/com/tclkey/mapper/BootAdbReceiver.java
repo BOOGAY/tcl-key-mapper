@@ -21,7 +21,9 @@ public class BootAdbReceiver extends BroadcastReceiver {
         if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             return;
         }
-        if (!DeviceSettings.isAutoWirelessAdbOnBoot(context) || !DeviceSettings.hasWriteSecureSettings(context)) {
+        final BootPolicy policy = DeviceSettings.BOOT;
+        final int ticket = policy.ticket();
+        if (!DeviceSettings.bootAllowed(context)) {
             return;
         }
         final PendingResult pr = goAsync();
@@ -30,15 +32,13 @@ public class BootAdbReceiver extends BroadcastReceiver {
             @Override
             public void run() {
                 try {
-                    for (int i = 0; i < 15; i++) {
-                        if (isNetworkReady(appCtx)) {
-                            break;
-                        }
-                        Thread.sleep(2000);
-                    }
-                    boolean ok = DeviceSettings.setWirelessAdbEnabled(appCtx, true);
-                    Log.i(TAG, "Auto-enable adb_wifi_enabled on boot => " + ok);
-                } catch (Throwable t) {
+                    boolean ok = policy.run(ticket, () -> DeviceSettings.bootAllowed(appCtx),
+                            () -> isNetworkReady(appCtx), Thread::sleep,
+                            () -> DeviceSettings.restoreWirelessSetting(appCtx));
+                    Log.i(TAG, "Boot preference applied: " + ok);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } catch (RuntimeException t) {
                     Log.w(TAG, "BootAdbReceiver error", t);
                 } finally {
                     pr.finish();
@@ -50,7 +50,7 @@ public class BootAdbReceiver extends BroadcastReceiver {
     private static boolean isNetworkReady(Context ctx) {
         try {
             ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return true;
+            if (cm == null) return false;
             Network active = cm.getActiveNetwork();
             if (active == null) return false;
             NetworkCapabilities caps = cm.getNetworkCapabilities(active);
@@ -58,7 +58,7 @@ public class BootAdbReceiver extends BroadcastReceiver {
             return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                     || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
         } catch (Exception e) {
-            return true;
+            return false;
         }
     }
 }

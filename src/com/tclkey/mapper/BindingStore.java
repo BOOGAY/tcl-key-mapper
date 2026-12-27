@@ -28,7 +28,7 @@ final class BindingStore {
         }
     }
 
-    private static KeyConfiguration.Settings system(Context context) {
+    static KeyConfiguration.Settings system(Context context) {
         ContentResolver resolver = context.getContentResolver();
         return new KeyConfiguration.Settings() {
             public String get(String key) { return Settings.Global.getString(resolver, key); }

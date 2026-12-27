@@ -430,9 +430,12 @@ public class MainActivity extends Activity {
 
     void updateWirelessAdbBtn() {
         if (wirelessAdbBtn == null) return;
-        boolean on = DeviceSettings.isWirelessAdbEnabled(this);
-        boolean autoBoot = DeviceSettings.isAutoWirelessAdbOnBoot(this);
-        if (on && autoBoot) {
+        Boolean on = DeviceSettings.isWirelessAdbEnabled(this);
+        Boolean autoBoot = DeviceSettings.isAutoWirelessAdbOnBoot(this);
+        if (on == null || autoBoot == null) {
+            wirelessAdbBtn.setText("无线调试: 无法读取");
+            wirelessAdbBtn.setTextColor(0xFFFFC56E);
+        } else if (on && autoBoot) {
             wirelessAdbBtn.setText("无线调试: 开机常开");
             wirelessAdbBtn.setTextColor(0xFF5CE086);
         } else if (on) {

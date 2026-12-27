@@ -1,6 +1,7 @@
 package com.tclkey.mapper;
 
 import org.json.JSONObject;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ public final class BackupFileTest {
     public static void main(String[] args) throws Exception {
         Path directory = Files.createTempDirectory("mapper-backup-");
         Path file = directory.resolve("tcl-key-backup-v2.json");
+        Path marker = directory.resolve("tcl-key-backup-v2.initialized");
         String red = KeySlot.RED.settingKey;
         Map<String, String> keys = new HashMap<>();
         keys.put(red, "初始设置 🎬");
@@ -23,6 +25,11 @@ public final class BackupFileTest {
             BackupFile upgraded = new BackupFile(directory, () -> v1);
             assert upgraded.ensure(k -> { throw new AssertionError("must not overwrite v1"); });
             assert upgraded.read().timestamp == 123L && !Files.exists(file);
+            Files.createDirectory(file);
+            assert !upgraded.save(keys::get);
+            Files.delete(file);
+            assert !Files.exists(marker);
+            assert upgraded.read().timestamp == 123L;
             assert store.ensure(keys::get);
             assert Files.isRegularFile(file);
             BackupFile.Snapshot first = store.read();
@@ -30,6 +37,15 @@ public final class BackupFileTest {
             assert keys.get(red).equals(first.get(red));
             assert upgraded.read().timestamp == first.timestamp;
             byte[] original = Files.readAllBytes(file);
+            Files.delete(marker); // Process exited after renaming, before marking.
+            assert upgraded.read().timestamp == first.timestamp;
+            assert Files.isRegularFile(marker);
+            Files.delete(marker); // A damaged snapshot from a pre-marker build.
+            Files.write(file, new byte[]{'{'});
+            assert !upgraded.ensure(keys::get);
+            Files.delete(file);
+            assert !upgraded.ensure(keys::get);
+            Files.write(file, original);
             keys.put(red, "other");
             keys.put(KeyConfiguration.LIST, "broken");
             assert !store.save(keys::get);
@@ -41,18 +57,41 @@ public final class BackupFileTest {
             assert Arrays.equals(original, Files.readAllBytes(file));
             JSONObject partial = new JSONObject(new String(original, StandardCharsets.UTF_8));
             partial.getJSONObject("bindings").remove(red);
+            String encoded = new String(original, StandardCharsets.UTF_8);
+            byte[] malformedUtf8 = original.clone();
+            for (int i = 0; i < original.length; i++) {
+                if (original[i] < 0) { malformedUtf8[i] = (byte) 0xff; break; }
+            }
             for (byte[] damaged : new byte[][] {
                 Arrays.copyOf(original, original.length / 2),
                 partial.toString().getBytes(StandardCharsets.UTF_8),
+                new JSONObject(encoded).put("version", 2.5).toString().getBytes(StandardCharsets.UTF_8),
+                new JSONObject(encoded).put("version", "2").toString().getBytes(StandardCharsets.UTF_8),
+                new JSONObject(encoded).put("time", "123").toString().getBytes(StandardCharsets.UTF_8),
+                new JSONObject(encoded).put("time", -10).toString().getBytes(StandardCharsets.UTF_8),
+                new JSONObject(encoded).put("time", 3.5).toString().getBytes(StandardCharsets.UTF_8),
+                (encoded + "\0trailing").getBytes(StandardCharsets.UTF_8),
+                malformedUtf8,
                 "{}".getBytes(StandardCharsets.UTF_8)
             }) {
                 Files.write(file, damaged);
-                assert !upgraded.ensure(keys::get);
+                assert !upgraded.ensure(keys::get) : "accepted damaged snapshot: " + new String(damaged, StandardCharsets.UTF_8);
                 assert Arrays.equals(damaged, Files.readAllBytes(file));
             }
             assert store.save(keys::get);
             assert "other".equals(store.read().get(red));
             assert store.read().get(KeyConfiguration.LIST) == null;
+            Files.delete(file);
+            assert !upgraded.ensure(keys::get);
+            assert !Files.exists(file);
+            try {
+                upgraded.read();
+                throw new AssertionError("stale v1 exposed after v2 was lost");
+            } catch (IOException expected) {
+                // Only an explicit choice to save a replacement can recover a missing v2.
+            }
+            assert upgraded.save(keys::get);
+            assert upgraded.read().timestamp != 123L;
             Files.delete(file);
             Files.createDirectory(file); // force move failure after writing a complete temp file
             assert !store.save(keys::get);
@@ -60,8 +99,9 @@ public final class BackupFileTest {
             assert !store.ensure(keys::get);
         } finally {
             Files.deleteIfExists(file);
+            Files.deleteIfExists(marker);
             Files.delete(directory); // also checks that failed writes leave no temporary files
         }
-        System.out.println("Legacy, disk round-trip, concurrent capture, corruption and move failure tests passed.");
+        System.out.println("Legacy, disk round-trip, concurrent capture, strict corruption, missing v2 and move failure tests passed.");
     }
 }
