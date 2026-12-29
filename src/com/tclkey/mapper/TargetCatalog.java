@@ -147,7 +147,7 @@ final class TargetCatalog {
             }
             for (ResolveInfo ri : res) {
                 if (Thread.currentThread().isInterrupted()) return new AppList(Collections.emptyList(), true);
-                if (ri == null || !usable(ri.activityInfo)) continue;
+                if (ri == null || !usable(pm, ri.activityInfo)) continue;
                 String pkg = ri.activityInfo.packageName;
                 if (selfPkg.equals(pkg) || "com.tcl.walleve".equals(pkg) || map.containsKey(pkg)) continue;
                 String label = pkg;
@@ -179,17 +179,49 @@ final class TargetCatalog {
         return new AppList(apps, incomplete);
     }
 
-    private static boolean usable(ActivityInfo info) {
-        return info != null && info.exported && info.enabled
-                && info.packageName != null && !info.packageName.isEmpty()
-                && info.name != null && !info.name.isEmpty();
+    private static boolean usable(PackageManager pm, ActivityInfo info) {
+        if (info == null || !info.exported || info.packageName == null || info.packageName.isEmpty()
+                || info.name == null || info.name.isEmpty()) return false;
+        // Queries with flags=0 already exclude disabled entries. A launcher alias
+        // enabled at runtime can still carry enabled=false from its manifest.
+        if (info.enabled) return true;
+        try {
+            return pm.getComponentEnabledSetting(new ComponentName(info.packageName, info.name))
+                    == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    static boolean matchesLauncher(TargetOption option, BindingStore.BoundInfo current) {
+        if (option.isPreset || current.preset != null || !option.packageName.equals(current.packageName)) {
+            return false;
+        }
+        if (option.intentUri.equals(current.intentUri)) return true;
+        try {
+            Intent stored = Intent.parseUri(current.intentUri, 0);
+            Intent listed = Intent.parseUri(option.intentUri, 0);
+            // Version 2 used LAUNCHER even for an explicit TV component.
+            // Only normalize plain launcher shortcuts, never app-specific actions.
+            return stored.getComponent() != null && stored.getComponent().equals(listed.getComponent())
+                    && (stored.getPackage() == null || option.packageName.equals(stored.getPackage()))
+                    && Intent.ACTION_MAIN.equals(stored.getAction())
+                    && stored.getData() == null && stored.getType() == null && stored.getSelector() == null
+                    && stored.getExtras() == null
+                    && stored.getCategories() != null && stored.getCategories().size() == 1
+                    && (stored.getCategories().equals(listed.getCategories())
+                        || (stored.hasCategory(Intent.CATEGORY_LAUNCHER)
+                            && listed.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)));
+        } catch (java.net.URISyntaxException malformed) {
+            return false;
+        }
     }
 
     static boolean stillAvailable(PackageManager pm, TargetOption option) {
         if (option.isPreset) return true; // Some built-in shortcuts run only via TCL's remote.
         try {
             ComponentName component = Intent.parseUri(option.intentUri, 0).getComponent();
-            return component != null && usable(pm.getActivityInfo(component, 0));
+            return component != null && usable(pm, pm.getActivityInfo(component, 0));
         } catch (Exception missing) {
             return false;
         }

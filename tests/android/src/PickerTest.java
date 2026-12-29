@@ -143,6 +143,20 @@ public class PickerTest {
         }
     }
 
+    @Test public void cancellingPickerRefreshesOtherKeysAndKeepsSelection() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            View blue = slotRow(host, KeySlot.BLUE);
+            assertTrue(blue.requestFocusFromTouch());
+            assertTrue(blue.performClick());
+            Settings.Global.putString(host.getContentResolver(), KeySlot.GREEN.settingKey, binding("外部同步"));
+            ShadowAlertDialog.getLatestAlertDialog().cancel();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertNotNull(find(slotRow(host, KeySlot.GREEN), "外部同步"));
+            assertTrue(slotRow(host, KeySlot.BLUE).hasFocus());
+        }
+    }
+
     @Test public void stalePickerIsDroppedWhenAnOverlayOnlyPausesTheHost() {
         try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity host = activity.get();
@@ -258,16 +272,47 @@ public class PickerTest {
     @Test public void samePackageDifferentComponentIsNotTheCurrentBinding() throws Exception {
         checkApplicationBadge("test.player", "Tv", Intent.CATEGORY_LEANBACK_LAUNCHER,
                 "#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;"
-                        + "package=test.player;component=test.player/.Mobile;end");
+                        + "package=test.player;component=test.player/.Mobile;end", false);
+    }
+
+    @Test public void oldLauncherCategoryAndLongClassNameStillIdentifyTheSameTvEntry() throws Exception {
+        checkApplicationBadge("test.player", "Tv", Intent.CATEGORY_LEANBACK_LAUNCHER,
+                "#Intent;component=test.player/test.player.Tv;package=test.player;"
+                        + "category=android.intent.category.LAUNCHER;action=android.intent.action.MAIN;end", true);
+    }
+
+    @Test public void reorderedLauncherFieldsWithoutARedundantPackageStillMatch() throws Exception {
+        checkApplicationBadge("test.player", "Mobile", Intent.CATEGORY_LAUNCHER,
+                "#Intent;category=android.intent.category.LAUNCHER;component=test.player/.Mobile;"
+                        + "action=android.intent.action.MAIN;end", true);
+    }
+
+    @Test public void tvBindingIsNotARegularLauncherIfTvEntryDisappears() throws Exception {
+        checkApplicationBadge("test.player", "Main", Intent.CATEGORY_LAUNCHER,
+                "#Intent;action=android.intent.action.MAIN;category=android.intent.category.LEANBACK_LAUNCHER;"
+                        + "component=test.player/.Main;end", false);
+    }
+
+    @Test public void differentActionOrDataOnTheSameActivityIsNotALauncherBinding() throws Exception {
+        checkApplicationBadge("test.player", "Tv", Intent.CATEGORY_LEANBACK_LAUNCHER,
+                "https://example.invalid/open#Intent;action=android.intent.action.VIEW;"
+                        + "component=test.player/.Tv;end", false);
+    }
+
+    @Test public void customLauncherExtraDoesNotSelectThePlainApp() throws Exception {
+        checkApplicationBadge("test.player", "Tv", Intent.CATEGORY_LEANBACK_LAUNCHER,
+                "#Intent;action=android.intent.action.MAIN;category=android.intent.category.LEANBACK_LAUNCHER;"
+                        + "package=test.player;component=test.player/.Tv;S.channel=series;end", false);
     }
 
     @Test public void mediaPresetTakesPrecedenceOverDuplicateLauncher() throws Exception {
         String media = TargetCatalog.buildPresets().stream()
                 .filter(p -> p.packageName.equals("com.tcl.ui_mediaCenter")).findFirst().get().intentUri;
-        checkApplicationBadge("com.tcl.ui_mediaCenter", "main.MainActivity", Intent.CATEGORY_LAUNCHER, media);
+        checkApplicationBadge("com.tcl.ui_mediaCenter", "main.MainActivity", Intent.CATEGORY_LAUNCHER, media, false);
     }
 
-    private void checkApplicationBadge(String pkg, String name, String category, String binding) throws Exception {
+    private void checkApplicationBadge(String pkg, String name, String category, String binding,
+                                       boolean expected) throws Exception {
         TargetCatalogTest.launcher(pkg, name, category, true);
         try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity host = activity.get();
@@ -281,7 +326,7 @@ public class PickerTest {
             assertEquals(pkg, app.packageName);
             View row = list.getAdapter().getView(firstApp, null, list);
             View badge = find(row, "当前绑定");
-            assertTrue(badge == null || badge.getVisibility() != View.VISIBLE);
+            assertEquals(expected, badge != null && badge.getVisibility() == View.VISIBLE);
         }
     }
 

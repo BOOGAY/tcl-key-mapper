@@ -86,6 +86,30 @@ final class BindingStore {
             return revision.decode();
         }
 
+        // Preview the very same values checked at commit time, never a newer
+        // live reading or the possibly stale labels behind the dialog.
+        String preview(BackupFile.Snapshot destination) {
+            StringBuilder text = new StringBuilder();
+            for (KeySlot slot : KeySlot.ALL) {
+                BoundInfo current = readBound(expected::get, slot);
+                String before = previewLabel(current);
+                text.append('\n').append(slot.title).append("  ").append(before);
+                if (destination == null) continue;
+                BoundInfo saved = readBound(destination, slot);
+                String after = previewLabel(saved);
+                text.append(" → ").append(after);
+                if (before.equals(after) && !current.matches(saved)) text.append("（配置不同）");
+            }
+            return text.toString();
+        }
+
+        private static String previewLabel(BoundInfo info) {
+            String label = info.label.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]", " ").trim();
+            if (label.isEmpty()) return "未命名";
+            return label.codePointCount(0, label.length()) <= 24
+                    ? label : label.substring(0, label.offsetByCodePoints(0, 24)) + "…";
+        }
+
         KeyConfiguration.Result save(Context context) {
             if (!DeviceSettings.hasWriteSecureSettings(context)) return KeyConfiguration.Result.FAILED;
             try {
@@ -109,9 +133,13 @@ final class BindingStore {
     }
 
     public static BoundInfo readBound(Context ctx, KeySlot slot) {
+        return readBound(system(ctx), slot);
+    }
+
+    private static BoundInfo readBound(KeyConfiguration.Reader reader, KeySlot slot) {
         KeyConfiguration.SlotReview reviewed;
         try {
-            reviewed = new KeyConfiguration.SlotReview(system(ctx), slot);
+            reviewed = new KeyConfiguration.SlotReview(reader, slot);
         } catch (JSONException | RuntimeException unavailable) {
             return new BoundInfo("无法读取", "", "", "请检查授权后重试", null);
         }

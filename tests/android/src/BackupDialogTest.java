@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -92,6 +93,127 @@ public class BackupDialogTest {
     private static void accept(AlertDialog dialog) {
         assertTrue(dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
         idle();
+    }
+
+    private String message(AlertDialog dialog) {
+        TextView message = dialog.findViewById(android.R.id.message);
+        assertNotNull(message);
+        return message.getText().toString();
+    }
+
+    @Test public void savePreviewUsesTheReviewedSnapshotRatherThanStaleRowsOrLiveSettings() throws Exception {
+        byte[] before = Files.readAllBytes(file);
+        put(KeySlot.RED.settingKey, "{\"keycodename\":\"窗口前更新\"}");
+        put(KeySlot.IQIYI.settingKey, "{\"keycodename\":\"尚未启用的目标\"}");
+        click(host.getWindow().getDecorView(), "备份管理");
+        AlertDialog menu = ShadowAlertDialog.getLatestAlertDialog();
+        put(KeySlot.RED.settingKey, "{\"keycodename\":\"窗口后修改\"}");
+        click(menu.getWindow().getDecorView(), "保存当前配置为备份");
+        AlertDialog save = ShadowAlertDialog.getLatestAlertDialog();
+        String preview = message(save);
+        for (KeySlot slot : KeySlot.ALL) assertTrue(slot.title, preview.contains(slot.title));
+        assertTrue(preview.contains("窗口前更新"));
+        assertFalse(preview.contains("窗口后修改"));
+        assertTrue(preview.contains("未启用"));
+        assertTrue(preview.contains("未设置"));
+        accept(save);
+        assertArrayEquals(before, Files.readAllBytes(file));
+        assertNotNull(find(host.getWindow().getDecorView(), "窗口后修改"));
+    }
+
+    @Test public void restoreConfirmationShowsSourceAndDestinationAndCancelRefreshesTheFooterView() {
+        put(KeySlot.GREEN.settingKey, "{\"keycodename\":\"备份目标\"}");
+        accept(confirm(true));
+        put(KeySlot.GREEN.settingKey, "{\"keycodename\":\"当前目标\"}");
+        AlertDialog restore = confirm(false);
+        String preview = message(restore);
+        assertTrue(preview.contains("绿键"));
+        assertTrue(preview.contains("当前目标 → 备份目标"));
+        put(KeySlot.BLUE.settingKey, "{\"keycodename\":\"外部更新\"}");
+        assertTrue(restore.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
+        idle();
+        assertNotNull(find(host.getWindow().getDecorView(), "外部更新"));
+        assertTrue(keys().get(KeySlot.GREEN.settingKey).contains("当前目标"));
+        assertTrue(find(host.getWindow().getDecorView(), "备份管理").hasFocus());
+    }
+
+    @Test public void closingBackupMenuReconcilesUnrelatedExternalEdits() {
+        click(host.getWindow().getDecorView(), "备份管理");
+        AlertDialog menu = ShadowAlertDialog.getLatestAlertDialog();
+        put(KeySlot.BLUE.settingKey, "{\"keycodename\":\"蓝键更新\"}");
+        menu.cancel();
+        idle();
+        assertNotNull(find(host.getWindow().getDecorView(), "蓝键更新"));
+    }
+
+    @Test public void restoreDistinguishesHiddenChangesEvenForIdenticalNames() {
+        put(KeySlot.GREEN.settingKey, "{\"keycodename\":\"视频\",\"behavior\":[{\"intent\":\"#Intent;component=test.one/.A;end\"}]}");
+        put(KeySlot.IQIYI.settingKey, "{\"keycodename\":\"未启用甲\"}");
+        accept(confirm(true));
+        put(KeySlot.GREEN.settingKey, "{\"keycodename\":\"视频\",\"behavior\":[{\"intent\":\"#Intent;component=test.two/.B;end\"}]}");
+        put(KeySlot.IQIYI.settingKey, "{\"keycodename\":\"未启用乙\"}");
+        String preview = message(confirm(false));
+        assertTrue(preview.contains("视频 → 视频（配置不同）"));
+        assertTrue(preview.contains("未启用 → 未启用（配置不同）"));
+        assertFalse(preview.contains("未设置 → 未设置（配置不同）"));
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    public void compactRestoreCanReachLastLongLabelAndCancelWithoutMutating() {
+        RuntimeEnvironment.setFontScale(1.3f);
+        String longName = String.join("", java.util.Collections.nCopies(36, "影"));
+        for (KeySlot slot : KeySlot.ALL) {
+            put(slot.settingKey, "{\"keycodename\":\"影\\n视" + longName + "\"}");
+        }
+        put(KeyConfiguration.LIST, "[4171,4176]");
+        accept(confirm(true));
+        for (KeySlot slot : KeySlot.ALL) {
+            put(slot.settingKey, "{\"keycodename\":\"当前" + longName + "\"}");
+        }
+        Map<String, String> unchanged = keys();
+        AlertDialog restore = confirm(false);
+        String preview = message(restore);
+        assertTrue(preview.contains("影 视"));
+        assertFalse(preview.contains(longName));
+        assertTrue(preview.contains("奇异果TV 键"));
+        TextView text = restore.findViewById(android.R.id.message);
+        android.graphics.Rect visible = new android.graphics.Rect();
+        assertTrue(text.getLocalVisibleRect(visible));
+        assertTrue("long preview should need scrolling", visible.bottom < text.getHeight());
+        for (int i = 0; i < 35 && visible.bottom < text.getHeight(); i++) {
+            restore.dispatchKeyEvent(new android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_DPAD_DOWN));
+            restore.dispatchKeyEvent(new android.view.KeyEvent(1, android.view.KeyEvent.KEYCODE_DPAD_DOWN));
+            shadowOf(Looper.getMainLooper()).idleFor(300, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertTrue(text.getLocalVisibleRect(visible));
+        }
+        assertEquals(text.getHeight(), visible.bottom);
+        for (int i = 0; i < 35 && visible.top > 0; i++) {
+            restore.dispatchKeyEvent(new android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_DPAD_UP));
+            restore.dispatchKeyEvent(new android.view.KeyEvent(1, android.view.KeyEvent.KEYCODE_DPAD_UP));
+            shadowOf(Looper.getMainLooper()).idleFor(300, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertTrue(text.getLocalVisibleRect(visible));
+        }
+        assertEquals(0, visible.top);
+        View cancel = restore.getButton(AlertDialog.BUTTON_NEGATIVE);
+        View apply = restore.getButton(AlertDialog.BUTTON_POSITIVE);
+        assertTrue(cancel.getGlobalVisibleRect(visible));
+        assertTrue(cancel.hasFocus());
+        // Robolectric does not run ViewRootImpl's fallback navigation on a
+        // direct Dialog dispatch. Check unconsumed arrows and focus search.
+        assertFalse(restore.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)));
+        assertSame(apply, cancel.focusSearch(View.FOCUS_RIGHT));
+        assertTrue(apply.requestFocus());
+        restore.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assertFalse(restore.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)));
+        assertSame(cancel, apply.focusSearch(View.FOCUS_LEFT));
+        assertTrue(cancel.requestFocus());
+        restore.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT));
+        restore.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        restore.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER));
+        idle();
+        assertFalse(restore.isShowing());
+        assertEquals(unchanged, keys());
+        assertTrue(find(host.getWindow().getDecorView(), "备份管理").hasFocus());
     }
 
     @Test public void resumeDoesNotEditAccessibilityServicesOutsideTheBackup() {

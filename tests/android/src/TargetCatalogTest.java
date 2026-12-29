@@ -5,6 +5,8 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.provider.Settings;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -85,6 +87,43 @@ public class TargetCatalogTest {
         List<TargetCatalog.TargetOption> installed = apps();
         assertEquals(100, installed.size());
         assertEquals(0, installed.stream().filter(option -> option.icon != null).count());
+    }
+
+    @Test public void runtimeEnabledTvAliasIsListedAndRecheckedBeforeBinding() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        PackageManager pm = app.getPackageManager();
+        ComponentName component = new ComponentName("test.alias", "test.alias.Tv");
+        launcher("test.alias", "Tv", Intent.CATEGORY_LEANBACK_LAUNCHER, true);
+        ActivityInfo declared = pm.getActivityInfo(component, 0);
+        declared.enabled = false;
+        shadowOf(pm).addOrUpdateActivity(declared);
+        pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP);
+        // A runtime-enabled alias can retain the manifest flag on its ActivityInfo.
+        ResolveInfo alias = new ResolveInfo();
+        alias.activityInfo = declared;
+        TargetCatalog.AppList result = TargetCatalog.loadInstalledApps(app,
+                intent -> java.util.Collections.singletonList(alias));
+        assertEquals(1, result.entries.size());
+        TargetCatalog.TargetOption selected = result.entries.get(0);
+        assertTrue(TargetCatalog.stillAvailable(pm, selected));
+        pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP);
+        assertFalse(TargetCatalog.stillAvailable(pm, selected));
+        assertTrue(TargetCatalog.loadInstalledApps(app,
+                intent -> java.util.Collections.singletonList(alias)).entries.isEmpty());
+    }
+
+    @Test public void enabledByDefaultButDisabledAfterSelectionCannotBeBound() {
+        Application app = RuntimeEnvironment.getApplication();
+        PackageManager pm = app.getPackageManager();
+        launcher("test.normal", "Tv", Intent.CATEGORY_LEANBACK_LAUNCHER, true);
+        TargetCatalog.TargetOption selected = apps().get(0);
+        assertTrue(TargetCatalog.stillAvailable(pm, selected));
+        ComponentName component = new ComponentName("test.normal", "test.normal.Tv");
+        pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP);
+        assertFalse(TargetCatalog.stillAvailable(pm, selected));
     }
 
     private BindingStore.BoundInfo readTarget(String uri) throws Exception {

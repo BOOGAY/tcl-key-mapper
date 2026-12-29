@@ -17,6 +17,7 @@ import android.widget.BaseAdapter;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -195,10 +196,9 @@ final class MapperDialogs {
         track(dialog, apps::close);
         resumeWarning = () -> current.matches(BindingStore.readBound(host, slot))
                 ? null : "绑定已改变，请重新选择按键";
+        // Another key can change while this picker is open too.
         dialog.setOnCancelListener(d -> {
-            if (activeDialog == dialog && !current.matches(BindingStore.readBound(host, slot))) {
-                host.renderSlotList();
-            }
+            if (activeDialog == dialog) host.renderSlotList();
         });
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (activeDialog != dialog || !dialog.isShowing()) return;
@@ -302,7 +302,7 @@ final class MapperDialogs {
     private boolean isTargetBound(TargetCatalog.TargetOption opt, BindingStore.BoundInfo current) {
         if (current == null) return false;
         if (current.preset != null) return opt.isPreset && opt.intentUri.equals(current.preset.uri);
-        return !opt.isPreset && opt.intentUri.equals(current.intentUri);
+        return TargetCatalog.matchesLauncher(opt, current);
     }
 
     private View makePickerRow(String title, String subtitle, Drawable icon, int focusColor, boolean active) {
@@ -536,6 +536,32 @@ final class MapperDialogs {
         track(confirm).show();
     }
 
+    private void refreshOnBackupCancel(DialogInterface dialog) {
+        if (activeDialog == dialog) host.renderSlotList(true);
+    }
+
+    private void showBackupConfirmation(AlertDialog.Builder builder) {
+        AlertDialog dialog = track(builder.setNegativeButton("取消", (d, which) -> refreshOnBackupCancel(d))
+                .setOnCancelListener(this::refreshOnBackupCancel).create());
+        dialog.show();
+        // The platform dialog gives a button initial focus. On a TV the long
+        // comparison must also scroll without touch, even while that button has focus.
+        View message = dialog.findViewById(android.R.id.message);
+        if (message == null) return;
+        for (android.view.ViewParent parent = message.getParent(); parent != null; parent = parent.getParent()) {
+            if (!(parent instanceof ScrollView)) continue;
+            ScrollView scroll = (ScrollView) parent;
+            dialog.setOnKeyListener((d, key, event) -> {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                int direction = key == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 0;
+                if (direction == 0 || !scroll.canScrollVertically(direction)) return false;
+                scroll.scrollBy(0, direction * Math.max(1, scroll.getHeight() / 2));
+                return true;
+            });
+            break;
+        }
+    }
+
     void openBackupDialog() {
         if (isShowing()) return;
         final BindingStore.BackupReview review;
@@ -580,6 +606,7 @@ final class MapperDialogs {
         container.addView(sub);
 
         final AlertDialog dialog = createDialog(container);
+        dialog.setOnCancelListener(this::refreshOnBackupCancel);
 
         View saveRow = makePickerRow("💾 保存当前配置为备份", "将当前 5 颗按键绑定更新为备份快照", null, 0xFF3FD070, false);
         saveRow.setOnClickListener(v -> {
@@ -588,20 +615,20 @@ final class MapperDialogs {
                 Toast.makeText(host, "请先通过 ADB 授权", Toast.LENGTH_SHORT).show();
                 return;
             }
-            track(new AlertDialog.Builder(host)
+            showBackupConfirmation(new AlertDialog.Builder(host)
                     .setTitle("保存当前按键配置？")
-                    .setMessage("现有备份将被替换，当前未绑定的按键也会记录为空。")
-                    .setNegativeButton("取消", null)
+                    .setMessage("现有备份将被替换，未绑定的按键也会记录为空。\n" + review.preview(null))
                     .setPositiveButton("保存", (d, which) ->
-                            showWriteResult(review.save(host), "已保存当前按键配置为备份", true)).create()).show();
+                            showWriteResult(review.save(host), "已保存当前按键配置为备份", true)));
         });
         container.addView(saveRow);
 
         if (backup != null) {
+            final BackupFile.Snapshot destination = backup;
             View restoreRow = makePickerRow("↺ 恢复已保存的备份", "回滚至上次保存的快捷键配置", null, 0xFF4DA3FF, false);
             restoreRow.setOnClickListener(v -> {
                 dialog.dismiss();
-                confirmRestore(review);
+                confirmRestore(review, destination);
             });
             container.addView(restoreRow);
         }
@@ -609,17 +636,15 @@ final class MapperDialogs {
         show(dialog, 560);
     }
 
-    private void confirmRestore(BindingStore.BackupReview review) {
+    private void confirmRestore(BindingStore.BackupReview review, BackupFile.Snapshot destination) {
         if (!DeviceSettings.hasWriteSecureSettings(host)) {
             Toast.makeText(host, "缺少 WRITE_SECURE_SETTINGS 权限", Toast.LENGTH_SHORT).show();
             return;
         }
-        track(new AlertDialog.Builder(host)
+        showBackupConfirmation(new AlertDialog.Builder(host)
                 .setTitle("恢复按键配置？")
-                .setMessage("备份时未绑定的按键也会恢复为空。")
-                .setNegativeButton("取消", null)
+                .setMessage("当前 → 备份。备份时未绑定的按键也会恢复为空。\n" + review.preview(destination))
                 .setPositiveButton("恢复", (d, which) ->
-                        showWriteResult(review.restore(host), "已恢复为保存的快捷键配置", true))
-                .create()).show();
+                        showWriteResult(review.restore(host), "已恢复为保存的快捷键配置", true)));
     }
 }
