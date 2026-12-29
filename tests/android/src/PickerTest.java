@@ -496,6 +496,37 @@ public class PickerTest {
         }
     }
 
+    @Test public void pickerRejectsAnOldActivityThatIsNoLongerALauncher() throws Exception {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        TargetCatalogTest.launcher("test.updated", "Old", Intent.CATEGORY_LEANBACK_LAUNCHER, true);
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            MapperDialogs dialogs = new MapperDialogs(host);
+            dialogs.openPickerDialog(KeySlot.BLUE);
+            ListView list = list();
+            int first = list.getHeaderViewsCount();
+            await(() -> list.getCount() == first + 1);
+            TargetCatalog.TargetOption stale = (TargetCatalog.TargetOption) list.getItemAtPosition(first);
+            android.content.ComponentName old = Intent.parseUri(stale.intentUri, 0).getComponent();
+            shadowOf(host.getPackageManager()).clearIntentFilterForActivity(old);
+            TargetCatalogTest.launcher("test.updated", "New", Intent.CATEGORY_LEANBACK_LAUNCHER, true);
+            assertTrue(host.getPackageManager().getActivityInfo(old, 0).exported);
+            assertTrue(list.performItemClick(list.getAdapter().getView(first, null, list), first, 0));
+            assertNull(Settings.Global.getString(host.getContentResolver(), KeySlot.BLUE.settingKey));
+            assertEquals("该应用已不可用，请重新选择", ShadowToast.getTextOfLatestToast());
+            assertFalse(dialogs.isShowing());
+
+            dialogs.openPickerDialog(KeySlot.BLUE);
+            ListView fresh = list();
+            await(() -> fresh.getCount() == fresh.getHeaderViewsCount() + 1);
+            int position = fresh.getHeaderViewsCount();
+            TargetCatalog.TargetOption selected = (TargetCatalog.TargetOption) fresh.getItemAtPosition(position);
+            assertEquals("test.updated.New", Intent.parseUri(selected.intentUri, 0).getComponent().getClassName());
+            assertTrue(fresh.performItemClick(fresh.getAdapter().getView(position, null, fresh), position, 0));
+            assertTrue(Settings.Global.getString(host.getContentResolver(), KeySlot.BLUE.settingKey).contains("New"));
+        }
+    }
+
     @Test public void largeCatalogKeepsSelectionAndDoesNotBindUninstalledApp() throws Exception {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
         for (int i = 0; i < 100; i++) {

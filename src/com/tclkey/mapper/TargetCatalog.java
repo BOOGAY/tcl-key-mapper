@@ -220,8 +220,19 @@ final class TargetCatalog {
     static boolean stillAvailable(PackageManager pm, TargetOption option) {
         if (option.isPreset) return true; // Some built-in shortcuts run only via TCL's remote.
         try {
-            ComponentName component = Intent.parseUri(option.intentUri, 0).getComponent();
-            return component != null && usable(pm, pm.getActivityInfo(component, 0));
+            Intent launcher = Intent.parseUri(option.intentUri, 0);
+            ComponentName component = launcher.getComponent();
+            if (component == null || !option.packageName.equals(component.getPackageName())) return false;
+            // An update may keep the old activity exported but move its launcher
+            // filter. An explicit intent would bypass that filter entirely.
+            launcher.setComponent(null).setPackage(option.packageName);
+            for (ResolveInfo match : pm.queryIntentActivities(launcher, 0)) {
+                if (match == null || !usable(pm, match.activityInfo)) continue;
+                ActivityInfo info = match.activityInfo;
+                if (component.getPackageName().equals(info.packageName)
+                        && component.getClassName().equals(info.name)) return true;
+            }
+            return false;
         } catch (Exception missing) {
             return false;
         }
