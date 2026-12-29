@@ -543,7 +543,19 @@ final class MapperDialogs {
                 })
                 .setNegativeButton("取消", null)
                 .create();
-        track(confirm).show();
+        showConfirmation(confirm);
+    }
+
+    private void showConfirmation(AlertDialog dialog) {
+        track(dialog).show();
+        // Some TV themes initially focus the button panel itself, so OK
+        // does nothing. Start on Cancel and leave normal D-pad navigation intact.
+        View cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        cancel.post(() -> {
+            if (dialog.isShowing() && !dialog.getButton(AlertDialog.BUTTON_POSITIVE).hasFocus()) {
+                cancel.requestFocus();
+            }
+        });
     }
 
     private void refreshOnBackupCancel(DialogInterface dialog) {
@@ -551,11 +563,10 @@ final class MapperDialogs {
     }
 
     private void showBackupConfirmation(AlertDialog.Builder builder) {
-        AlertDialog dialog = track(builder.setNegativeButton("取消", (d, which) -> refreshOnBackupCancel(d))
-                .setOnCancelListener(this::refreshOnBackupCancel).create());
-        dialog.show();
-        // The platform dialog gives a button initial focus. On a TV the long
-        // comparison must also scroll without touch, even while that button has focus.
+        AlertDialog dialog = builder.setNegativeButton("取消", (d, which) -> refreshOnBackupCancel(d))
+                .setOnCancelListener(this::refreshOnBackupCancel).create();
+        showConfirmation(dialog);
+        // Scroll the comparison without moving focus away from the buttons.
         View message = dialog.findViewById(android.R.id.message);
         if (message == null) return;
         for (android.view.ViewParent parent = message.getParent(); parent != null; parent = parent.getParent()) {

@@ -200,6 +200,141 @@ public class BackupDialogTest {
         assertFalse(preview.contains("未设置 → 未设置（配置不同）"));
     }
 
+    private View menuRow(View root, String label) {
+        View view = find(root, label);
+        assertNotNull(label, view);
+        while (!view.isClickable() && view.getParent() instanceof View) view = (View) view.getParent();
+        assertTrue(label, view.isFocusable());
+        return view;
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    public void compactMenuExposesBothRowsAtLargeFontScale() {
+        RuntimeEnvironment.setFontScale(2f);
+        click(host.getWindow().getDecorView(), "备份管理");
+        AlertDialog menu = ShadowAlertDialog.getLatestAlertDialog();
+        View root = menu.getWindow().getDecorView();
+        View save = menuRow(root, "保存当前配置为备份");
+        View restore = menuRow(root, "恢复已保存的备份");
+        assertTrue(save.requestFocusFromTouch());
+        assertSame(restore, save.focusSearch(View.FOCUS_DOWN));
+        assertTrue(restore.requestFocus());
+        shadowOf(Looper.getMainLooper()).idleFor(350, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue(restore.hasFocus());
+        View hint = find(root, "回滚至上次保存的快捷键配置");
+        android.graphics.Rect visible = new android.graphics.Rect();
+        assertNotNull(hint);
+        assertTrue("Restore hint collapsed", hint.getHeight() > 0);
+        assertTrue("Restore hint is clipped", hint.getLocalVisibleRect(visible));
+        assertEquals("Restore hint is only partially visible", hint.getHeight(), visible.height());
+        assertSame(save, restore.focusSearch(View.FOCUS_UP));
+    }
+
+    private static void cancelByDefault(AlertDialog dialog) {
+        View cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        View apply = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        assertTrue("Expected Cancel, focus=" + dialog.getCurrentFocus(), cancel.hasFocus());
+        assertSame(apply, cancel.focusSearch(View.FOCUS_RIGHT));
+        dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER));
+        idle();
+        assertFalse(dialog.isShowing());
+    }
+
+    @Test public void deferredCancelFocusDoesNotStealAnExplicitChoiceOrWriteAfterDismissal() throws Exception {
+        byte[] saved = Files.readAllBytes(file);
+        put(KeySlot.RED.settingKey, "different");
+        click(host.getWindow().getDecorView(), "备份管理");
+        View menu = ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+        assertTrue(menuRow(menu, "恢复已保存的备份").performClick());
+        AlertDialog preview = ShadowAlertDialog.getLatestAlertDialog();
+        View apply = preview.getButton(AlertDialog.BUTTON_POSITIVE);
+        // On API 34 a button cannot receive focus until its first layout.
+        if (apply.isLaidOut()) {
+            assertTrue(apply.requestFocusFromTouch());
+        } else {
+            apply.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    v.removeOnLayoutChangeListener(this);
+                    assertTrue(v.requestFocusFromTouch());
+                }
+            });
+        }
+        idle();
+        assertTrue(apply.hasFocus());
+        preview.cancel();
+        idle();
+        assertEquals("different", keys().get(KeySlot.RED.settingKey));
+
+        click(host.getWindow().getDecorView(), "备份管理");
+        menu = ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+        assertTrue(menuRow(menu, "保存当前配置为备份").performClick());
+        AlertDialog abandoned = ShadowAlertDialog.getLatestAlertDialog();
+        abandoned.dismiss();
+        idle();
+        assertFalse(abandoned.isShowing());
+        assertArrayEquals(saved, Files.readAllBytes(file));
+    }
+
+    @Test public void selectingRestoreByTouchStillAppliesTheReviewedBackup() {
+        put(KeySlot.RED.settingKey, "different");
+        AlertDialog preview = confirm(false);
+        View apply = preview.getButton(AlertDialog.BUTTON_POSITIVE);
+        long now = android.os.SystemClock.uptimeMillis();
+        for (int action : new int[]{android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP}) {
+            android.view.MotionEvent tap = android.view.MotionEvent.obtain(now, now, action,
+                    apply.getWidth() / 2f, apply.getHeight() / 2f, 0);
+            try {
+                assertTrue(apply.dispatchTouchEvent(tap));
+            } finally {
+                tap.recycle();
+            }
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(350, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertFalse(preview.isShowing());
+        assertEquals("original", keys().get(KeySlot.RED.settingKey));
+    }
+
+    @Test public void firstConfirmationOnSaveCancelsWithoutReplacingTheBackup() throws Exception {
+        byte[] before = Files.readAllBytes(file);
+        put(KeySlot.RED.settingKey, "different");
+        cancelByDefault(confirm(true));
+        assertArrayEquals(before, Files.readAllBytes(file));
+        assertEquals("different", keys().get(KeySlot.RED.settingKey));
+    }
+
+    @Test public void firstConfirmationOnWirelessDisableLeavesBothSettingsAlone() {
+        put(WirelessSetting.WIFI, "1");
+        put(Settings.Global.ADB_ENABLED, "1");
+        click(wirelessMenu().getWindow().getDecorView(), "关闭无线调试");
+        cancelByDefault(ShadowAlertDialog.getLatestAlertDialog());
+        assertEquals("1", Settings.Global.getString(resolver, WirelessSetting.WIFI));
+        assertEquals("1", Settings.Global.getString(resolver, Settings.Global.ADB_ENABLED));
+    }
+
+    @Test public void recreateDuringLegacyPreviewPreservesFocusAndNeverRestoresImplicitly() throws Exception {
+        SharedPreferences prefs = legacy();
+        assertTrue(prefs.edit().putBoolean("has_backup", true)
+                .putString(KeySlot.RED.settingKey, "legacy")
+                .putString(KeyConfiguration.LIST, "[4171]").commit());
+        Map<String, String> before = keys();
+        View footer = find(host.getWindow().getDecorView(), "备份管理");
+        assertTrue(footer.requestFocusFromTouch());
+        AlertDialog previous = confirm(false);
+        assertTrue(previous.isShowing());
+        activity.recreate();
+        idle();
+        host = activity.get();
+        assertFalse(previous.isShowing());
+        assertEquals(before, keys());
+        assertTrue(find(host.getWindow().getDecorView(), "备份管理").hasFocus());
+        AlertDialog reopened = confirm(false);
+        assertNotSame(previous, reopened);
+        cancelByDefault(reopened);
+        assertEquals(before, keys());
+        assertEquals("legacy", BindingStore.readBackup(host).get(KeySlot.RED.settingKey));
+    }
+
     @Test @Config(qualifiers = "w640dp-h360dp-land-mdpi")
     public void compactRestoreCanReachLastLongLabelAndCancelWithoutMutating() {
         RuntimeEnvironment.setFontScale(1.3f);
