@@ -500,6 +500,41 @@ public class BackupDialogTest {
         assertTrue(ShadowToast.getTextOfLatestToast().toString().contains("重新"));
     }
 
+    @Test public void legacyListOnlyDifferenceIsVisibleAndNeverRecreatesARemovedAction() throws Exception {
+        SharedPreferences prefs = legacy();
+        assertTrue(prefs.edit().putBoolean("has_backup", true)
+                .putString(KeySlot.BILI.settingKey, "previous action")
+                .putString(KeyConfiguration.LIST, "[\"4171\"]").commit());
+        // A second v1 save removed absent bindings but could leave the first
+        // list intact. It is indistinguishable from an intentional empty slot.
+        assertTrue(prefs.edit().remove(KeySlot.BILI.settingKey).commit());
+        put(KeyConfiguration.LIST, "[123]");
+        AlertDialog restore = confirm(false);
+        assertTrue(message(restore).contains("未设置 → 未设置（配置不同）"));
+        assertEquals("[123]", keys().get(KeyConfiguration.LIST));
+        accept(restore);
+        assertNull(keys().get(KeySlot.BILI.settingKey));
+        assertEquals("[123,\"4171\"]", keys().get(KeyConfiguration.LIST));
+        assertFalse(prefs.contains(KeySlot.BILI.settingKey));
+    }
+
+    @Test public void secondSnapshotWithNoListOrBindingDoesNotReuseThePreviousValues() throws Exception {
+        put(KeySlot.BILI.settingKey, "first action");
+        accept(confirm(true));
+        assertEquals("first action", BindingStore.readBackup(host).get(KeySlot.BILI.settingKey));
+        put(KeySlot.BILI.settingKey, null);
+        put(KeyConfiguration.LIST, null);
+        accept(confirm(true));
+        BackupFile.Snapshot updated = BindingStore.readBackup(host);
+        assertNull(updated.get(KeySlot.BILI.settingKey));
+        assertNull(updated.get(KeyConfiguration.LIST));
+        put(KeySlot.BILI.settingKey, "later action");
+        put(KeyConfiguration.LIST, "[123,4171]");
+        accept(confirm(false));
+        assertNull(keys().get(KeySlot.BILI.settingKey));
+        assertEquals("[123]", keys().get(KeyConfiguration.LIST));
+    }
+
     @Test public void unrelatedPreferenceDoesNotInvalidateLegacyRestore() throws Exception {
         SharedPreferences prefs = legacy();
         assertTrue(prefs.edit().putBoolean("has_backup", true)
