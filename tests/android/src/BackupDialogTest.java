@@ -58,6 +58,48 @@ public class BackupDialogTest {
         return KeyConfiguration.snapshot(BindingStore.system(host));
     }
 
+    @Test public void damagedNumbersCannotClearOtherKeyCodesOnBind() {
+        for (String raw : new String[]{"[123,1e999]", "[123,NaN]", "[123,Infinity]", "[123,[1e999]]"}) {
+            put(KeyConfiguration.LIST, raw);
+            put(KeySlot.BILI.settingKey, "before");
+            KeyConfiguration.Result result = KeyConfiguration.bind(BindingStore.system(host), KeySlot.BILI, "after");
+            assertEquals(raw, raw, Settings.Global.getString(resolver, KeyConfiguration.LIST));
+            assertEquals(raw, "before", Settings.Global.getString(resolver, KeySlot.BILI.settingKey));
+            assertEquals(raw, KeyConfiguration.Result.FAILED, result);
+        }
+    }
+
+    @Test public void damagedNumbersCannotEnterBackupOrBeApplied() {
+        Map<String, String> backup = keys();
+        backup.put(KeyConfiguration.LIST, "[4176,1e999]");
+        backup.put(KeySlot.RED.settingKey, "after");
+        assertEquals(KeyConfiguration.Result.FAILED, KeyConfiguration.restore(BindingStore.system(host), backup::get));
+        assertEquals("original", Settings.Global.getString(resolver, KeySlot.RED.settingKey));
+        put(KeyConfiguration.LIST, "[123,1e999]");
+        assertThrows(IllegalArgumentException.class, () -> keys());
+    }
+
+    @Test public void damagedNumbersCannotClearOtherKeysDuringLegacyCleanup() {
+        put(KeyConfiguration.LIST, "[123,231,1e999]");
+        put("CustomKey_231", "legacy");
+        put("tclkey_voice_slot", "legacy");
+        KeyConfiguration.Result result = KeyConfiguration.cleanupLegacy(BindingStore.system(host));
+        assertEquals("[123,231,1e999]", Settings.Global.getString(resolver, KeyConfiguration.LIST));
+        assertEquals("legacy", Settings.Global.getString(resolver, "CustomKey_231"));
+        assertEquals("legacy", Settings.Global.getString(resolver, "tclkey_voice_slot"));
+        assertEquals(KeyConfiguration.Result.FAILED, result);
+    }
+
+    @Test public void damagedNumbersInCurrentListPreventRestoreAndPreserveOriginalValues() {
+        Map<String, String> saved = keys();
+        saved.put(KeySlot.RED.settingKey, "changed");
+        put(KeyConfiguration.LIST, "[123,1e999]");
+        KeyConfiguration.Result result = KeyConfiguration.restore(BindingStore.system(host), saved::get);
+        assertEquals("[123,1e999]", Settings.Global.getString(resolver, KeyConfiguration.LIST));
+        assertEquals("original", Settings.Global.getString(resolver, KeySlot.RED.settingKey));
+        assertEquals(KeyConfiguration.Result.FAILED, result);
+    }
+
     private static View find(View view, String text) {
         if (view instanceof TextView && ((TextView) view).getText().toString().contains(text)) return view;
         if (view instanceof ViewGroup) {

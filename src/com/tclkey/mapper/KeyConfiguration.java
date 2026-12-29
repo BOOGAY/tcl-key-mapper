@@ -108,7 +108,7 @@ final class KeyConfiguration {
                 JSONArray list = parseList(current);
                 String code = Integer.toString(slot.keycode);
                 if (reviewed.enabled != contains(list, code)) return Result.CONFLICT;
-                values.put(LIST, reviewed.enabled ? current : list.put(code).toString());
+                values.put(LIST, reviewed.enabled ? current : encodeList(list.put(code)));
             }
             return applyChecked(settings, values, expected);
         } catch (JSONException | RuntimeException failure) {
@@ -126,7 +126,18 @@ final class KeyConfiguration {
         if (!(parsed instanceof JSONArray) || input.nextClean() != 0) {
             throw new JSONException("Invalid CustomKeyList");
         }
-        return (JSONArray) parsed;
+        JSONArray list = (JSONArray) parsed;
+        // Android can parse an overflowing number but fail to encode it.
+        // Reject such input before accepting a snapshot or changing any key.
+        encodeList(list);
+        return list;
+    }
+
+    private static String encodeList(JSONArray list) throws JSONException {
+        String encoded = list.toString();
+        // A null setting deletes the entire list, including unrelated codes.
+        if (encoded == null) throw new JSONException("Unencodable CustomKeyList");
+        return encoded;
     }
 
     private static boolean contains(JSONArray list, String code) {
@@ -160,7 +171,7 @@ final class KeyConfiguration {
                         && !contains(merged, code)) merged.put(requested.get(i));
             }
         }
-        return merged.length() == 0 && saved == null ? null : merged.toString();
+        return merged.length() == 0 && saved == null ? null : encodeList(merged);
     }
 
     // Codes 0 and 231 also exist outside this app. A number alone does not
@@ -185,7 +196,7 @@ final class KeyConfiguration {
                 if (!desired.containsKey("CustomKey_" + list.optString(i))) kept.put(list.get(i));
             }
             if (list.length() != kept.length()) {
-                desired.put(LIST, kept.toString());
+                desired.put(LIST, encodeList(kept));
                 expected.put(LIST, raw);
             }
             desired.put(VOICE, null);
