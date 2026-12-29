@@ -276,6 +276,25 @@ public class BackupDialogTest {
         assertArrayEquals(saved, Files.readAllBytes(file));
     }
 
+    @Test public void defaultFocusSurvivesReversedButtonOrder() {
+        put(KeySlot.RED.settingKey, "different");
+        AlertDialog preview = confirm(false);
+        View cancel = preview.getButton(AlertDialog.BUTTON_NEGATIVE);
+        View apply = preview.getButton(AlertDialog.BUTTON_POSITIVE);
+        android.view.ViewGroup buttons = (android.view.ViewGroup) cancel.getParent();
+        assertSame(buttons, apply.getParent());
+        // Simulate a theme that puts the positive button first during layout.
+        buttons.bringChildToFront(cancel);
+        assertTrue(apply.requestFocusFromTouch());
+        assertTrue(buttons.restoreDefaultFocus());
+        assertTrue("The default must not depend on child order", cancel.hasFocus());
+        preview.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        preview.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER));
+        idle();
+        assertFalse(preview.isShowing());
+        assertEquals("different", keys().get(KeySlot.RED.settingKey));
+    }
+
     @Test public void selectingRestoreByTouchStillAppliesTheReviewedBackup() {
         put(KeySlot.RED.settingKey, "different");
         AlertDialog preview = confirm(false);

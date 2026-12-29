@@ -120,6 +120,40 @@ public class PickerTest {
         }
     }
 
+    @Test public void newlyEnabledShortcutCannotLaunchOnSecondOk() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            String target = binding("刚启用的目标");
+            Settings.Global.putString(host.getContentResolver(), KeySlot.BILI.settingKey, target);
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[999]");
+            host.renderSlotList();
+            shadowOf(Looper.getMainLooper()).idle();
+            View row = slotRow(host, KeySlot.BILI);
+            assertNotNull(find(row, "未启用"));
+            assertTrue(row.requestFocusFromTouch());
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[4171,999]");
+            assertTrue(row.performClick());
+            shadowOf(Looper.getMainLooper()).idle();
+            AlertDialog active = ShadowAlertDialog.getLatestAlertDialog();
+            if (active != null && active.isShowing()) {
+                ListView picker = list();
+                assertTrue(picker.requestFocusFromTouch());
+                press(picker, KeyEvent.KEYCODE_DPAD_CENTER);
+            } else {
+                assertTrue(ShadowToast.getTextOfLatestToast().toString().contains("已改变"));
+                assertTrue(slotRow(host, KeySlot.BILI).hasFocus());
+                assertTrue(slotRow(host, KeySlot.BILI).performClick());
+            }
+            assertNull(shadowOf(host).getNextStartedActivity());
+            assertNotNull(find(slotRow(host, KeySlot.BILI), "刚启用的目标"));
+            assertEquals(target, Settings.Global.getString(host.getContentResolver(), KeySlot.BILI.settingKey));
+            ListView picker = list();
+            assertTrue(picker.requestFocusFromTouch());
+            press(picker, KeyEvent.KEYCODE_DPAD_CENTER);
+            assertEquals(Settings.ACTION_SETTINGS, shadowOf(host).getNextStartedActivity().getAction());
+        }
+    }
+
     @Test public void staleTestShortcutDoesNotLaunchTheReplacementTarget() {
         try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity host = activity.get();
@@ -169,6 +203,8 @@ public class PickerTest {
             String original = binding("原目标");
             Settings.Global.putString(host.getContentResolver(), KeySlot.BILI.settingKey, original);
             Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[4171,999]");
+            host.renderSlotList();
+            shadowOf(Looper.getMainLooper()).idle();
             assertTrue(slotRow(host, KeySlot.BILI).performClick());
             ListView list = list();
             Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[999]");
@@ -199,7 +235,7 @@ public class PickerTest {
         }
     }
 
-    @Test public void cancellingPickerRefreshesAnEditThatPredatesOpeningIt() {
+    @Test public void externalBindingOnAnEmptyRowRequiresReselectionBeforeCancel() {
         try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity host = activity.get();
             shadowOf(Looper.getMainLooper()).idle();
@@ -207,6 +243,13 @@ public class PickerTest {
             assertTrue(green.requestFocusFromTouch());
             Settings.Global.putString(host.getContentResolver(), KeySlot.GREEN.settingKey, binding("打开前改键"));
             assertTrue(green.performClick());
+            shadowOf(Looper.getMainLooper()).idle();
+            AlertDialog stale = ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(stale == null || !stale.isShowing());
+            assertTrue(ShadowToast.getTextOfLatestToast().toString().contains("已改变"));
+            assertNotNull(find(slotRow(host, KeySlot.GREEN), "打开前改键"));
+            assertTrue(slotRow(host, KeySlot.GREEN).hasFocus());
+            assertTrue(slotRow(host, KeySlot.GREEN).performClick());
             ShadowAlertDialog.getLatestAlertDialog().cancel();
             shadowOf(Looper.getMainLooper()).idle();
             assertNotNull(find(slotRow(host, KeySlot.GREEN), "打开前改键"));
@@ -400,6 +443,8 @@ public class PickerTest {
             MainActivity host = activity.get();
             Settings.Global.putString(host.getContentResolver(), KeySlot.GREEN.settingKey,
                     "{\"behavior\":[{\"intent\":\"" + binding + "\"}]}");
+            host.renderSlotList();
+            shadowOf(Looper.getMainLooper()).idle();
             assertTrue(slotRow(host, KeySlot.GREEN).performClick());
             ListView list = list();
             await(() -> list.getCount() > list.getHeaderViewsCount());

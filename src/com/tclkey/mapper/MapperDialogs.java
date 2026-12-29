@@ -127,9 +127,9 @@ final class MapperDialogs {
         // via Back or the test action without committing a new binding.
         if (displayed != null && !displayed.matches(current)) {
             host.renderSlotList();
-            // A second OK used to mean "test". It must not bind the first
-            // preset after external removal, or launch a different target.
-            if (!TextUtils.isEmpty(displayed.intentUri)) {
+            // The first action changes between "test" and a preset when a
+            // binding is enabled or removed. Don't reinterpret a second OK.
+            if (!TextUtils.isEmpty(displayed.intentUri) || !TextUtils.isEmpty(current.intentUri)) {
                 Toast.makeText(host, "绑定已改变，请重新选择按键", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -548,11 +548,17 @@ final class MapperDialogs {
 
     private void showConfirmation(AlertDialog dialog) {
         track(dialog).show();
-        // Some TV themes initially focus the button panel itself, so OK
-        // does nothing. Start on Cancel and leave normal D-pad navigation intact.
+        // Declare the default before the first traversal. Stacked button
+        // panels can place the positive action first in focus order.
         View cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        View apply = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        apply.setFocusedByDefault(false);
+        cancel.setFocusedByDefault(true);
+        cancel.requestFocus();
+        // Some TV themes initially focus the panel itself. Retry after
+        // layout without stealing a choice already made using the D-pad.
         cancel.post(() -> {
-            if (dialog.isShowing() && !dialog.getButton(AlertDialog.BUTTON_POSITIVE).hasFocus()) {
+            if (dialog.isShowing() && !apply.hasFocus()) {
                 cancel.requestFocus();
             }
         });
