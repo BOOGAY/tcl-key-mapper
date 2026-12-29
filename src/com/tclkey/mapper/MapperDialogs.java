@@ -125,7 +125,15 @@ final class MapperDialogs {
         BindingStore.BoundInfo current = BindingStore.readBound(host, slot);
         // Changes since the row was rendered also matter if the user leaves
         // via Back or the test action without committing a new binding.
-        if (displayed != null && !displayed.matches(current)) host.renderSlotList();
+        if (displayed != null && !displayed.matches(current)) {
+            host.renderSlotList();
+            // A second OK used to mean "test". It must not bind the first
+            // preset after external removal, or launch a different target.
+            if (!TextUtils.isEmpty(displayed.intentUri)) {
+                Toast.makeText(host, "绑定已改变，请重新选择按键", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
         LinearLayout container = new LinearLayout(host);
         container.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable dlgBg = new GradientDrawable();

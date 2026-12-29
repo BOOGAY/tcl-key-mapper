@@ -80,6 +80,88 @@ public class PickerTest {
                 + "#Intent;action=android.settings.SETTINGS;end\"}]}";
     }
 
+    @Test public void staleTestShortcutCannotBindAPresetAfterExternalRemoval() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            String original = binding("原目标");
+            Settings.Global.putString(host.getContentResolver(), KeySlot.BILI.settingKey, original);
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[4171,999]");
+            host.renderSlotList();
+            shadowOf(Looper.getMainLooper()).idle();
+            View row = slotRow(host, KeySlot.BILI);
+            assertTrue(row.requestFocusFromTouch());
+            assertNotNull(find(row, "原目标"));
+            assertFalse(BindingStore.readBound(host, KeySlot.BILI).intentUri.isEmpty());
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[999]");
+            assertTrue(row.performClick());
+            shadowOf(Looper.getMainLooper()).idle();
+
+            // Replay a second OK on whichever surface received focus.
+            AlertDialog active = ShadowAlertDialog.getLatestAlertDialog();
+            if (active != null && active.isShowing()) {
+                ListView picker = list();
+                assertTrue(picker.requestFocusFromTouch());
+                press(picker, KeyEvent.KEYCODE_DPAD_CENTER);
+            } else {
+                assertTrue(ShadowToast.getTextOfLatestToast().toString().contains("已改变"));
+                assertTrue(slotRow(host, KeySlot.BILI).hasFocus());
+                assertTrue(slotRow(host, KeySlot.BILI).performClick());
+            }
+            assertEquals("[999]", Settings.Global.getString(host.getContentResolver(), KeyConfiguration.LIST));
+            assertEquals(original, Settings.Global.getString(host.getContentResolver(), KeySlot.BILI.settingKey));
+            assertNull(shadowOf(host).getNextStartedActivity());
+            assertNotNull(find(slotRow(host, KeySlot.BILI), "未启用"));
+
+            ListView picker = list();
+            assertTrue(picker.requestFocusFromTouch());
+            press(picker, KeyEvent.KEYCODE_DPAD_CENTER);
+            assertFalse(BindingStore.readBound(host, KeySlot.BILI).intentUri.isEmpty());
+        }
+    }
+
+    @Test public void staleTestShortcutDoesNotLaunchTheReplacementTarget() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            Settings.Global.putString(host.getContentResolver(), KeySlot.BILI.settingKey, binding("原目标"));
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[4171,999]");
+            host.renderSlotList();
+            shadowOf(Looper.getMainLooper()).idle();
+            View row = slotRow(host, KeySlot.BILI);
+            assertTrue(row.requestFocusFromTouch());
+            String changed = binding("替换目标").replace(Settings.ACTION_SETTINGS, Settings.ACTION_DISPLAY_SETTINGS);
+            Settings.Global.putString(host.getContentResolver(), KeySlot.BILI.settingKey, changed);
+            assertTrue(row.performClick());
+            shadowOf(Looper.getMainLooper()).idle();
+            AlertDialog active = ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(active == null || !active.isShowing());
+            assertNotNull(find(slotRow(host, KeySlot.BILI), "替换目标"));
+            assertTrue(slotRow(host, KeySlot.BILI).performClick());
+            ListView picker = list();
+            assertTrue(picker.requestFocusFromTouch());
+            assertNull(shadowOf(host).getNextStartedActivity());
+            press(picker, KeyEvent.KEYCODE_DPAD_CENTER);
+            assertEquals(Settings.ACTION_DISPLAY_SETTINGS, shadowOf(host).getNextStartedActivity().getAction());
+        }
+    }
+
+    @Test public void stableBindingStillTestsOnTheFirstPickerConfirmation() {
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            String original = binding("测试目标");
+            Settings.Global.putString(host.getContentResolver(), KeySlot.BILI.settingKey, original);
+            Settings.Global.putString(host.getContentResolver(), KeyConfiguration.LIST, "[4171,999]");
+            host.renderSlotList();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(slotRow(host, KeySlot.BILI).performClick());
+            ListView picker = list();
+            assertTrue(picker.requestFocusFromTouch());
+            press(picker, KeyEvent.KEYCODE_DPAD_CENTER);
+            assertEquals(Settings.ACTION_SETTINGS, shadowOf(host).getNextStartedActivity().getAction());
+            assertEquals(original, Settings.Global.getString(host.getContentResolver(), KeySlot.BILI.settingKey));
+        }
+    }
+
     @Test public void appListRemovalWhileChoosingDoesNotSilentlyReenableTheSlot() {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
         try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
