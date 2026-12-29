@@ -81,6 +81,7 @@ final class MapperDialogs {
             if (activeDialog == dialog) {
                 activeDialog = null;
                 resumeWarning = null;
+                if (!host.isFinishing() && !host.isDestroyed()) host.updatePermBadge();
             }
         });
         return dialog;
@@ -397,6 +398,7 @@ final class MapperDialogs {
     private void applySelection(KeySlot slot, TargetCatalog.TargetOption opt,
                                 BindingStore.BoundInfo displayed, AlertDialog dialog) {
         if (!DeviceSettings.hasWriteSecureSettings(host)) {
+            host.updatePermBadge();
             Toast.makeText(host, "缺少 WRITE_SECURE_SETTINGS 权限，请通过 ADB 授权", Toast.LENGTH_LONG).show();
             return;
         }

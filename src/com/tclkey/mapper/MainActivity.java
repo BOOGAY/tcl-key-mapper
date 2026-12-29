@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private RemoteCanvasView remoteView;
     private LinearLayout slotListBox;
     private TextView permBadge;
+    private Boolean displayedPermission;
     private TextView wirelessAdbBtn;
     private TextView backupBtn;
     private KeySlot lastFocusedSlot = KeySlot.RED;
@@ -245,8 +246,18 @@ public class MainActivity extends Activity {
         return root;
     }
 
-    private void updatePermBadge() {
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // ADB permission changes do not always pause the activity. Refresh
+        // only the indicator, without moving focus or running startup writes.
+        if (hasFocus && permBadge != null) updatePermBadge();
+    }
+
+    void updatePermBadge() {
         boolean ok = DeviceSettings.hasWriteSecureSettings(this);
+        if (displayedPermission != null && displayedPermission == ok) return;
+        displayedPermission = ok;
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(14));
         if (ok) {

@@ -331,6 +331,7 @@ public class BackupDialogTest {
         accept(ShadowAlertDialog.getLatestAlertDialog());
         assertEquals("1", Settings.Global.getString(resolver, WirelessSetting.WIFI));
         assertTrue(ShadowToast.getTextOfLatestToast().contains("未能确认关闭"));
+        assertNotNull(find(host.getWindow().getDecorView(), "● 需 ADB 授权"));
     }
 
     @Test public void saveAndRestoreAllFiveSlotsAndPreserveUnmanagedChanges() {
@@ -475,6 +476,26 @@ public class BackupDialogTest {
         AlertDialog restore = confirm(false);
         shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
         accept(restore);
+        assertEquals(before, keys());
+        assertArrayEquals(backup, Files.readAllBytes(file));
+        assertNotNull(find(host.getWindow().getDecorView(), "● 需 ADB 授权"));
+    }
+
+    @Test public void regainingWindowFocusRefreshesOnlyThePermissionDisplay() throws Exception {
+        byte[] backup = Files.readAllBytes(file);
+        Map<String, String> before = keys();
+        View root = host.getWindow().getDecorView();
+        View footer = find(root, "备份管理");
+        assertTrue(footer.requestFocusFromTouch());
+        host.onWindowFocusChanged(false);
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        host.onWindowFocusChanged(true);
+        assertNotNull(find(root, "● 需 ADB 授权"));
+        host.onWindowFocusChanged(false);
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        host.onWindowFocusChanged(true);
+        assertNotNull(find(root, "● 已授权"));
+        assertTrue(footer.hasFocus());
         assertEquals(before, keys());
         assertArrayEquals(backup, Files.readAllBytes(file));
     }

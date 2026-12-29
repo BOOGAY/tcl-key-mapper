@@ -397,6 +397,46 @@ public class PickerTest {
         assertTrue(remote.getContentDescription().toString().contains(label));
     }
 
+    @Test public void grantingPermissionInsideAnOpenPickerUpdatesTheHeaderAfterSelection() {
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            View root = host.getWindow().getDecorView();
+            assertNotNull(find(root, "● 需 ADB 授权"));
+            MapperDialogs dialogs = new MapperDialogs(host);
+            dialogs.openPickerDialog(KeySlot.RED);
+            ListView list = list();
+            assertTrue(list.requestFocusFromTouch());
+            shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+            press(list, KeyEvent.KEYCODE_DPAD_CENTER);
+            shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(dialogs.isShowing());
+            assertTrue(ShadowToast.getTextOfLatestToast().toString().contains("已更新"));
+            assertNotNull(find(root, "● 已授权"));
+        }
+    }
+
+    @Test public void losingPermissionWhileChoosingKeepsThePickerAndDoesNotChangeKeys() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host = activity.get();
+            View root = host.getWindow().getDecorView();
+            assertNotNull(find(root, "● 已授权"));
+            java.util.Map<String, String> before = KeyConfiguration.snapshot(BindingStore.system(host));
+            MapperDialogs dialogs = new MapperDialogs(host);
+            dialogs.openPickerDialog(KeySlot.RED);
+            ListView list = list();
+            assertTrue(list.requestFocusFromTouch());
+            shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS);
+            press(list, KeyEvent.KEYCODE_DPAD_CENTER);
+            assertTrue(dialogs.isShowing());
+            assertTrue(list.hasFocus());
+            assertNotNull(find(root, "● 需 ADB 授权"));
+            assertEquals(before, KeyConfiguration.snapshot(BindingStore.system(host)));
+            dialogs.dismiss();
+        }
+    }
+
     @Test public void pickerOpensWithNoWritePermission() {
         try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
             MapperDialogs dialogs = new MapperDialogs(activity.get());
